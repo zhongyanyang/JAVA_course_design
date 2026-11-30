@@ -1,6 +1,9 @@
 param([ValidatePattern('^[a-zA-Z0-9_-]+$')][string]$Instance = "client-$PID")
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
+if (-not (Get-Command java -CommandType Application -ErrorAction SilentlyContinue)) {
+    throw 'java was not found on PATH. Install JDK 17 or later and reopen your terminal.'
+}
 if (-not (Test-Path -LiteralPath (Join-Path $root 'out/client/Client.class'))) { & (Join-Path $root 'build.ps1') }
 $state = Join-Path $root ("runtime/" + $Instance)
 New-Item -ItemType Directory -Force -Path $state | Out-Null

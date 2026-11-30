@@ -1,240 +1,224 @@
 package Server.view;
 
-import javax.swing.*;
+import Server.ServerEvents;
+import client.view.UiTheme;
+
+import javax.swing.BorderFactory;
+import javax.swing.DefaultListCellRenderer;
+import javax.swing.JLabel;
+import javax.swing.JFrame;
+import javax.swing.JList;
+import javax.swing.JPanel;
+import javax.swing.JScrollPane;
+import javax.swing.JTextField;
+import javax.swing.JTextPane;
+import javax.swing.ListSelectionModel;
+import javax.swing.SwingConstants;
+import javax.swing.SwingUtilities;
 import javax.swing.text.BadLocationException;
 import javax.swing.text.StyledDocument;
-import java.awt.*;
+import java.awt.BorderLayout;
+import java.awt.CardLayout;
+import java.awt.Component;
+import java.awt.Dimension;
+import java.awt.Font;
+import java.awt.GridLayout;
 import java.io.Serial;
-import java.util.ArrayList;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.List;
 
-//服务器端主界面
-public class ServerWindow extends JFrame implements Server.ServerEvents {
-    public static final int WIDTH = 550;
-    public static final int HEIGHT = 500;
-    // 添加 volatile 确保线程可见性
-    private volatile JTextField txtNumber;
-    private volatile JTextField txtServerName;
-    private volatile JTextField txtIP;
-    private volatile JTextField txtPort;
-    private volatile JTextPane txtLog;
-    private volatile JList<String> userList;
+public class ServerWindow extends JFrame implements ServerEvents {
+    public static final int WIDTH = 900;
+    public static final int HEIGHT = 560;
     @Serial
     private static final long serialVersionUID = 8659545959675588211L;
+    private static final DateTimeFormatter LOG_TIME = DateTimeFormatter.ofPattern("'['yyyy-MM-dd HH:mm:ss']'");
+
+    private final JTextField txtNumber = new JTextField("0 人");
+    private final JTextField txtServerName = new JTextField("—");
+    private final JTextField txtIP = new JTextField("—");
+    private final JTextField txtPort = new JTextField("—");
+    private final JTextPane txtLog = new JTextPane();
+    private final JList<String> userList = new JList<>();
+    private final CardLayout userCardLayout = new CardLayout();
+    private final JPanel userCards = new JPanel(userCardLayout);
+    private final JPanel serverParams;
+
     public JLabel UserPanel;
     public JPanel ServerInfo;
+
     public ServerWindow() {
-        initializeUI();
-        setupComponents();
-    }
-
-    private void initializeUI() {
-        this.setSize(WIDTH, HEIGHT);
-        this.setTitle("Server Window");
-        setResizable(false);
+        setTitle("多人聊天室 · 服务端");
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
-        centerWindow();
+        setMinimumSize(new Dimension(650, 390));
+        setSize(WIDTH, HEIGHT);
+
+        serverParams = createServerParams();
+        ServerInfo = createServerInfoPanel();
+        UserPanel = createUserPanel();
+
+        JPanel root = new JPanel(new BorderLayout(0, 18));
+        root.setBackground(UiTheme.BACKGROUND);
+        root.setBorder(BorderFactory.createEmptyBorder(20, 22, 20, 22));
+
+        JPanel header = new JPanel(new BorderLayout(0, 12));
+        header.setOpaque(false);
+        header.add(UiTheme.label("服务端控制台", 27, Font.BOLD, UiTheme.TEXT), BorderLayout.NORTH);
+        header.add(serverParams, BorderLayout.CENTER);
+        root.add(header, BorderLayout.NORTH);
+
+        JPanel content = new JPanel(new BorderLayout(14, 0));
+        content.setOpaque(false);
+        content.add(ServerInfo, BorderLayout.CENTER);
+        content.add(UserPanel, BorderLayout.EAST);
+        root.add(content, BorderLayout.CENTER);
+
+        setContentPane(root);
+        setLocationRelativeTo(null);
     }
-    public JPanel getServerInfoPanel(){
-        //整个第一个选项服务板，包括日志区域 一整个大的面板
-        JPanel pnlServer = new JPanel();
-        pnlServer.setOpaque(false);
-        pnlServer.setLayout(null);
-        pnlServer.setBounds(0, 0, WIDTH, HEIGHT);
 
-        //日志区域
-        JLabel lblLog = new JLabel("[服务器日志]");
-        lblLog.setForeground(Color.BLACK);
-        lblLog.setFont(new Font("宋体",Font.PLAIN, 16));
-        lblLog.setBounds(130, 5, 100, 30);
-        pnlServer.add(lblLog);
+    private JPanel createServerInfoPanel() {
+        JPanel panel = new JPanel(new BorderLayout(0, 12));
+        panel.setBackground(UiTheme.SURFACE);
+        panel.setBorder(UiTheme.outline(14, 14, 14, 14));
+        panel.add(UiTheme.label("服务器日志", 16, Font.BOLD, UiTheme.TEXT), BorderLayout.NORTH);
 
-        //日志区域
-        txtLog = new JTextPane();
-        txtLog.setOpaque(false);
-        txtLog.setFont(new Font("宋体", Font.PLAIN, 12));
-
-        JScrollPane scoPaneOne = new JScrollPane(txtLog);// 设置滚动条
-        scoPaneOne.setBounds(130, 35, 340, 360);
-        scoPaneOne.setOpaque(false);
-        scoPaneOne.getViewport().setOpaque(false);
-        pnlServer.add(scoPaneOne);
-        pnlServer.add(getServerParam());
-        return pnlServer;
-
+        UiTheme.styleInput(txtLog);
+        txtLog.setEditable(false);
+        txtLog.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 13));
+        txtLog.putClientProperty("JEditorPane.honorDisplayProperties", true);
+        txtLog.getAccessibleContext().setAccessibleName("服务器日志");
+        JScrollPane scrollPane = new JScrollPane(txtLog);
+        UiTheme.styleScroll(scrollPane);
+        panel.add(scrollPane, BorderLayout.CENTER);
+        return panel;
     }
-    private void centerWindow() {
-        Dimension screenSize = Toolkit.getDefaultToolkit().getScreenSize();
-        setLocation((screenSize.width - getWidth()) / 2,
-                (screenSize.height - getHeight()) / 2);
+
+    private JLabel createUserPanel() {
+        JLabel panel = new JLabel();
+        panel.setLayout(new BorderLayout(0, 12));
+        panel.setOpaque(true);
+        panel.setBackground(UiTheme.SURFACE);
+        panel.setBorder(UiTheme.outline(14, 14, 14, 14));
+        panel.setPreferredSize(new Dimension(206, 200));
+        panel.add(UiTheme.label("在线用户", 16, Font.BOLD, UiTheme.TEXT), BorderLayout.NORTH);
+
+        JLabel empty = UiTheme.label("暂无在线用户", 13, Font.PLAIN, UiTheme.MUTED);
+        empty.setHorizontalAlignment(SwingConstants.CENTER);
+        userList.setFont(UiTheme.font(14, Font.PLAIN));
+        userList.setBackground(UiTheme.SURFACE);
+        userList.setForeground(UiTheme.TEXT);
+        userList.setSelectionBackground(UiTheme.SURFACE_ALT);
+        userList.setSelectionForeground(UiTheme.ACCENT);
+        userList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        userList.getAccessibleContext().setAccessibleName("在线用户列表");
+        DefaultListCellRenderer renderer = new DefaultListCellRenderer() {
+            @Override
+            public Component getListCellRendererComponent(JList<?> list, Object value, int index,
+                                                          boolean selected, boolean focused) {
+                JLabel row = (JLabel) super.getListCellRendererComponent(list, value, index, selected, focused);
+                row.setBorder(BorderFactory.createEmptyBorder(7, 6, 7, 6));
+                row.setToolTipText("用户 " + value);
+                return row;
+            }
+        };
+        renderer.putClientProperty("html.disable", true);
+        userList.setCellRenderer(renderer);
+
+        JScrollPane scrollPane = new JScrollPane(userList);
+        UiTheme.styleScroll(scrollPane);
+        userCards.setOpaque(false);
+        userCards.add(empty, "empty");
+        userCards.add(scrollPane, "users");
+        panel.add(userCards, BorderLayout.CENTER);
+        return panel;
     }
+
+    private JPanel createServerParams() {
+        JPanel panel = new JPanel(new GridLayout(1, 4, 10, 0));
+        panel.setOpaque(false);
+        panel.add(createInfoCard("服务器名称", txtServerName));
+        panel.add(createInfoCard("服务器地址", txtIP));
+        panel.add(createInfoCard("监听端口", txtPort));
+        panel.add(createInfoCard("在线人数", txtNumber));
+        txtNumber.setForeground(UiTheme.ACCENT);
+        return panel;
+    }
+
+    private JPanel createInfoCard(String name, JTextField value) {
+        JPanel card = new JPanel(new BorderLayout(0, 5));
+        card.setBackground(UiTheme.SURFACE);
+        card.setBorder(UiTheme.outline(12, 14, 12, 14));
+
+        JLabel label = UiTheme.label(name, 12, Font.BOLD, UiTheme.MUTED);
+        label.setLabelFor(value);
+        value.setEditable(false);
+        value.setBorder(BorderFactory.createEmptyBorder());
+        value.setOpaque(false);
+        value.setFont(UiTheme.font(17, Font.BOLD));
+        value.setForeground(UiTheme.TEXT);
+        value.setCaretColor(UiTheme.ACCENT);
+        value.setSelectionColor(UiTheme.ACCENT);
+        value.setSelectedTextColor(UiTheme.ON_ACCENT);
+        card.add(label, BorderLayout.NORTH);
+        card.add(value, BorderLayout.CENTER);
+        return card;
+    }
+
+    public JPanel getServerInfoPanel() {
+        return ServerInfo;
+    }
+
     public JLabel getUserPanel() {
-        // 用户面板
-        JPanel pnlUser = new JPanel();
-        pnlUser.setLayout(null);
-        pnlUser.setBackground(new Color(52, 130, 203));
-        pnlUser.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createTitledBorder(""),
-                BorderFactory.createEmptyBorder(1, 1, 1, 1)));
-        pnlUser.setBounds(50, 5, 300, 400);
-        pnlUser.setOpaque(false);//设置透明
-
-        JLabel lblUser = new JLabel("[在线用户列表]");
-        lblUser.setFont(new Font("宋体", 0, 16));
-        lblUser.setBounds(50, 10, 200, 30);
-        pnlUser.add(lblUser);
-
-        //用户列表
-        userList = new JList<>();
-        userList.setFont(new Font("宋体", 0, 14));
-        userList.setVisibleRowCount(17);
-        userList.setFixedCellWidth(180);
-        userList.setFixedCellHeight(18);
-        userList.setOpaque(false);
-
-        JScrollPane spUser = new JScrollPane(userList);
-        spUser.setFont(new Font("宋体", 0, 14));
-        spUser.setVerticalScrollBarPolicy(JScrollPane.VERTICAL_SCROLLBAR_ALWAYS);
-        spUser.setBounds(50, 35, 200, 360);
-        spUser.setOpaque(false);
-        pnlUser.add(spUser);
-
-
-        //创建一个标签并将图片添加进去
-        JLabel lblBackground = new JLabel();
-        //设置图片的位置和大小
-        lblBackground.setBounds(0, 200, 300, 300);
-        //添加到当前窗体中
-        lblBackground.add(pnlUser);
-
-        return lblBackground;
-    }
-    public JPanel getServerParam(){
-        JPanel serverParamPanel = new JPanel();
-        serverParamPanel.setOpaque(false);
-        serverParamPanel.setBounds(5, 5, 100, 400);
-        serverParamPanel.setFont(new Font("宋体", 0, 14));
-        serverParamPanel.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createTitledBorder(""),
-                BorderFactory.createEmptyBorder(1, 1, 1, 1)));
-
-        JLabel lblNumber = new JLabel("当前在线人数:");
-        lblNumber.setFont(new Font("宋体", 0, 14));
-        serverParamPanel.add(lblNumber);
-
-        txtNumber = new JTextField("0 人", 10);
-        txtNumber.setFont(new Font("宋体", 0, 14));
-        txtNumber.setEditable(false);
-        serverParamPanel.add(txtNumber);
-
-        JLabel lblServerName = new JLabel("服务器名称:");
-        lblServerName.setFont(new Font("宋体", 0, 14));
-        serverParamPanel.add(lblServerName);
-
-        txtServerName = new JTextField(10);
-        txtServerName.setFont(new Font("宋体", 0, 14));
-        txtServerName.setEditable(false);
-        serverParamPanel.add(txtServerName);
-
-        JLabel lblIP = new JLabel("服务器IP:");
-        lblIP.setFont(new Font("宋体", 0, 14));
-        serverParamPanel.add(lblIP);
-
-        txtIP = new JTextField(10);
-        txtIP.setFont(new Font("宋体", 0, 14));
-        txtIP.setEditable(false);
-        serverParamPanel.add(txtIP);
-
-        JLabel lblPort = new JLabel("服务器端口:");
-        lblPort.setFont(new Font("宋体", 0, 14));
-        serverParamPanel.add(lblPort);
-
-        txtPort = new JTextField("展示当前端口" , 10);//拼接一个字符串
-        txtPort.setFont(new Font("宋体", 0, 14));
-        txtPort.setEditable(false);
-        serverParamPanel.add(txtPort);
-        return serverParamPanel;
-    }
-    private void setupComponents() {
-        //选项卡
-        JTabbedPane Server = new JTabbedPane(JTabbedPane.TOP);
-        Server.setBackground(Color.WHITE);
-        Server.setFont(new Font("宋体", Font.PLAIN, 16));
-
-        UserPanel = getUserPanel();
-        ServerInfo = getServerInfoPanel();
-        Server.add("服务器信息",ServerInfo);
-        Server.add("在线用户",UserPanel);
-
-        this.add(Server);
+        return UserPanel;
     }
 
-    public void updateUserList(java.util.List<String> users) {
+    public JPanel getServerParam() {
+        return serverParams;
+    }
+
+    @Override
+    public void updateUserList(List<String> users) {
+        String[] snapshot = users.toArray(new String[0]);
         SwingUtilities.invokeLater(() -> {
-            String[] userArray = users.toArray(new String[0]);
-            userList.setListData(userArray);
-            txtNumber.setText(users.size() + " 人");
+            userList.setListData(snapshot);
+            txtNumber.setText(snapshot.length + " 人");
+            userCardLayout.show(userCards, snapshot.length == 0 ? "empty" : "users");
         });
     }
 
-    /**
-     * 添加日志消息
-     * @param message 日志内容（自动添加换行）
-     */
+    @Override
     public void appendLog(String message) {
         SwingUtilities.invokeLater(() -> {
+            StyledDocument document = txtLog.getStyledDocument();
             try {
-                // 获取当前时间并格式化为 [yyyy-MM-dd HH:mm:ss]
-                String timestamp = new java.text.SimpleDateFormat("[yyyy-MM-dd HH:mm:ss] ")
-                        .format(new java.util.Date());
-
-                StyledDocument doc = txtLog.getStyledDocument();
-
-                // 插入带时间戳的消息
-                doc.insertString(doc.getLength(), timestamp + message + "\n", null);
-
-                // 自动滚动到底部（取消注释以启用）
-                txtLog.setCaretPosition(doc.getLength());
-            } catch (BadLocationException e) {
-                e.printStackTrace();
+                String timestamp = LocalDateTime.now().format(LOG_TIME);
+                document.insertString(document.getLength(), timestamp + " " + message + "\n", null);
+                txtLog.setCaretPosition(document.getLength());
+            } catch (BadLocationException exception) {
+                exception.printStackTrace();
             }
         });
     }
 
-    /**
-     * 设置服务器基础信息
-     * @param name 服务器名称
-     * @param ip 服务器IP地址
-     * @param port 服务器端口号
-     */
     public void setServerInfo(String name, String ip, int port) {
         SwingUtilities.invokeLater(() -> {
             txtServerName.setText(name);
             txtIP.setText(ip);
-            txtPort.setText(String.valueOf(port));  // 修改这里直接设置端口号
-        });
-    }
-    /**
-     * 清空日志区域
-     */
-    public void clearLog() {
-        SwingUtilities.invokeLater(() -> {
-            txtLog.setText("");
+            txtPort.setText(String.valueOf(port));
         });
     }
 
-    /**
-     * 清空用户列表
-     */
-    public void clearUserList() {
-        SwingUtilities.invokeLater(() -> {
-            userList.setListData(new String[0]);
-            txtNumber.setText("0 人");
-        });
+    public void clearLog() {
+        SwingUtilities.invokeLater(() -> txtLog.setText(""));
     }
+
+    public void clearUserList() {
+        updateUserList(List.of());
+    }
+
     public static void main(String[] args) {
-        SwingUtilities.invokeLater(()->{
-            ServerWindow window = new ServerWindow();
-            window.setVisible(true);
-        });
+        SwingUtilities.invokeLater(() -> new ServerWindow().setVisible(true));
     }
 }

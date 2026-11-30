@@ -107,7 +107,7 @@ public class ChatController {
         }
         
         // 根据聊天类型和目标ID生成唯一键
-        String key = getChatViewKey(chatView.isGroupChat(), chatView.getTargetId());
+        String key = getChatViewKey(chatView.isGroupChat(), chatView.isTeamChat(), chatView.getTargetId());
         chatViews.put(key, chatView);
     }
     
@@ -119,60 +119,54 @@ public class ChatController {
             return;
         }
         
-        String key = getChatViewKey(chatView.isGroupChat(), chatView.getTargetId());
-        chatViews.remove(key);
+        String key = getChatViewKey(chatView.isGroupChat(), chatView.isTeamChat(), chatView.getTargetId());
+        chatViews.remove(key, chatView);
+    }
+
+    public void closeTeamChat(int teamId) {
+        ChatView chatView = chatViews.get(getChatViewKey(true, true, String.valueOf(teamId)));
+        if (chatView != null) chatView.dispose();
     }
     
     /*
         生成聊天窗口的唯一键
     */
     private String getChatViewKey(boolean isGroupChat, String targetId) {
+        return getChatViewKey(isGroupChat, false, targetId);
+    }
+
+    private String getChatViewKey(boolean isGroupChat, boolean isTeamChat, String targetId) {
+        if (isTeamChat) return "team:" + targetId;
         return (isGroupChat ? "group:" : "private:") + targetId;
     }
     
     /*
         发送聊天消息
     */
-    public void sendMessage(String message, boolean isGroupChat, String targetId) {
-        // 输入验证
-        if (message == null || message.trim().isEmpty()) {
-            String key = getChatViewKey(isGroupChat, targetId);
-            ChatView chatView = chatViews.get(key);
-            if (chatView != null) {
-                chatView.showError("消息不能为空");
-            }
-            return;
+    public boolean sendMessage(String message, boolean isGroupChat, String targetId) {
+        return sendMessage(message, isGroupChat, false, targetId);
+    }
+
+    private boolean sendMessage(String message, boolean isGroupChat, boolean isTeamChat, String targetId) {
+        ChatView chatView = chatViews.get(getChatViewKey(isGroupChat, isTeamChat, targetId));
+        if (message == null || message.isBlank()) {
+            if (chatView != null) chatView.showError("消息不能为空");
+            return false;
         }
-        
+
         try {
-            System.out.println("发送消息 - 当前用户: " + model.getCurrentUser());
-            // 使用MessageSender发送聊天消息
-            boolean success = messageSender.sendChatMessage(
-                model.getCurrentUser(), message, isGroupChat, targetId);
-            
-            if (success) {
-                // 消息已发送到服务器，等待服务器回复
-                // 不再在本地添加消息到模型，而是等待服务器的响应
-                
-                // 清空输入框
-                String key = getChatViewKey(isGroupChat, targetId);
-                ChatView chatView = chatViews.get(key);
-                if (chatView != null) {
-                    chatView.clearMessageInput();
-                }
-            } else {
-                String key = getChatViewKey(isGroupChat, targetId);
-                ChatView chatView = chatViews.get(key);
-                if (chatView != null) {
-                    chatView.showError("发送消息失败，请检查网络连接");
-                }
+            boolean sent = isTeamChat
+                    ? messageSender.sendTeamChatMessage(model.getCurrentUser(), message, targetId)
+                    : messageSender.sendChatMessage(model.getCurrentUser(), message, isGroupChat, targetId);
+            if (!sent && chatView != null) {
+                chatView.showError("发送消息失败，请检查网络连接");
             }
+            return sent;
         } catch (NumberFormatException e) {
-            String key = getChatViewKey(isGroupChat, targetId);
-            ChatView chatView = chatViews.get(key);
             if (chatView != null) {
-                chatView.showError("群组ID格式错误");
+                chatView.showError(isTeamChat ? "小组 ID 格式错误" : "群聊 ID 格式错误");
             }
+            return false;
         }
     }
     
@@ -180,33 +174,22 @@ public class ChatController {
         创建新群组
     */
     public void createGroup(String groupName, List<String> members) {
-        // 输入验证
         if (groupName == null || groupName.trim().isEmpty()) {
-            for (ChatView chatView : chatViews.values()) {
-                chatView.showError("群组名称不能为空");
-            }
+            showContactError("请输入群聊名称");
             return;
         }
         if (members == null || members.isEmpty()) {
-            for (ChatView chatView : chatViews.values()) {
-                chatView.showError("群组成员不能为空");
-            }
+            showContactError("请选择群聊成员");
             return;
         }
-        
-        // 确保当前用户在群组中
-        if (!members.contains(model.getCurrentUser())) {
-            members.add(model.getCurrentUser());
+
+        List<String> groupMembers = new ArrayList<>(members);
+        if (!groupMembers.contains(model.getCurrentUser())) {
+            groupMembers.add(model.getCurrentUser());
         }
-        
-        // 使用MessageSender发送创建群组请求
-        boolean success = messageSender.sendCreateGroupRequest(groupName, members);
-        
-        if (!success) {
-            for (ChatView chatView : chatViews.values()) {
-                chatView.showError("创建群组失败");
-            }
-        }
+        boolean sent = messageSender.sendCreateGroupRequest(groupName, groupMembers);
+        if (sent) updateContactStatus("已发送建群请求，等待服务器确认");
+        else showContactError("建群请求发送失败，请检查连接后重试");
     }
     
     /*
@@ -270,20 +253,24 @@ public class ChatController {
         处理群组创建成功事件
     */
     public void onGroupCreated(Group_info groupInfo) {
-        for (ChatView chatView : chatViews.values()) {
-            chatView.updateGroupList();
-            chatView.showMessage("群组 \"" + groupInfo.get_Group_name() + "\" 创建成功");
-        }
+        updateContactStatus("已加入群聊「" + groupInfo.get_Group_name() + "」");
     }
     
     /*
         处理群组更新事件
     */
     public void onGroupUpdated(Group_info groupInfo) {
-        for (ChatView chatView : chatViews.values()) {
-            chatView.updateGroupList();
-            chatView.showMessage("群组 \"" + groupInfo.get_Group_name() + "\" 已更新");
+        updateContactStatus("群聊「" + groupInfo.get_Group_name() + "」已更新");
+    }
+
+    private void updateContactStatus(String status) {
+        if (contactListView != null) {
+            contactListView.updateStatus(status);
         }
+    }
+
+    private void showContactError(String error) {
+        if (contactListView != null) contactListView.showError(error);
     }
     
     /*
@@ -374,8 +361,8 @@ public class ChatController {
      * @param targetUser 目标用户
      * @param message 消息内容
      */
-    public void sendPrivateMessage(String targetUser, String message) {
-        sendMessage(message, false, targetUser);
+    public boolean sendPrivateMessage(String targetUser, String message) {
+        return sendMessage(message, false, targetUser);
     }
     
     /**
@@ -383,8 +370,8 @@ public class ChatController {
      * @param groupId 群组ID
      * @param message 消息内容
      */
-    public void sendGroupMessage(String groupId, String message) {
-         sendMessage(message, true, groupId);
+    public boolean sendGroupMessage(String groupId, String message) {
+        return sendMessage(message, true, groupId);
     }
 
     /**
@@ -392,17 +379,8 @@ public class ChatController {
      * @param teamId 小组ID
      * @param message 消息内容
      */
-    public void sendTeamMessage(String teamId, String message) {
-        // 直接调用 MessageSender 的新方法
-        boolean success = messageSender.sendTeamChatMessage(model.getCurrentUser(), message, teamId);
-        if (success) {
-            // 清空输入框等后续处理
-            String key = "team:" + teamId; // 使用一个唯一的key
-            ChatView chatView = chatViews.get(key);
-            if (chatView != null) {
-                chatView.clearMessageInput();
-            }
-        }
+    public boolean sendTeamMessage(String teamId, String message) {
+        return sendMessage(message, true, true, teamId);
     }
     
     /**
@@ -511,6 +489,7 @@ public class ChatController {
             return;
         }
         
+        ChatView owner = chatViews.get(getChatViewKey(false, username));
         JFileChooser fileChooser = new JFileChooser();
         fileChooser.setDialogTitle("选择要发送的图片");
         // 设置文件过滤器，只显示图片文件
@@ -518,7 +497,7 @@ public class ChatController {
             "图片文件", "jpg", "jpeg", "png", "gif", "bmp");
         fileChooser.setFileFilter(filter);
         
-        int result = fileChooser.showOpenDialog(null);
+        int result = fileChooser.showOpenDialog(owner);
         if (result == JFileChooser.APPROVE_OPTION) {
             File selectedFile = fileChooser.getSelectedFile();
             
@@ -550,8 +529,9 @@ public class ChatController {
             }
             
             // 询问图片描述
-            String description = JOptionPane.showInputDialog(null, 
+            String description = JOptionPane.showInputDialog(owner,
                 "请输入图片描述（可选）:", "图片描述", JOptionPane.QUESTION_MESSAGE);
+            if (description == null) return;
             
             // 发送图片
             boolean success = messageSender.sendPrivateImage(
@@ -585,6 +565,7 @@ public class ChatController {
             return;
         }
         
+        ChatView owner = chatViews.get(getChatViewKey(true, groupId));
         JFileChooser fileChooser = new JFileChooser();
         fileChooser.setDialogTitle("选择要发送的图片");
         // 设置文件过滤器，只显示图片文件
@@ -592,7 +573,7 @@ public class ChatController {
             "图片文件", "jpg", "jpeg", "png", "gif", "bmp");
         fileChooser.setFileFilter(filter);
         
-        int result = fileChooser.showOpenDialog(null);
+        int result = fileChooser.showOpenDialog(owner);
         if (result == JFileChooser.APPROVE_OPTION) {
             File selectedFile = fileChooser.getSelectedFile();
             
@@ -624,8 +605,9 @@ public class ChatController {
             }
             
             // 询问图片描述
-            String description = JOptionPane.showInputDialog(null, 
+            String description = JOptionPane.showInputDialog(owner,
                 "请输入图片描述（可选）:", "图片描述", JOptionPane.QUESTION_MESSAGE);
+            if (description == null) return;
             
             try {
                 int groupIdInt = Integer.parseInt(groupId);
@@ -696,4 +678,4 @@ public class ChatController {
         
         return Collections.emptyList();
     }
-} 
+}

@@ -9,6 +9,7 @@ import client.controller.LoginController;
 import client.controller.LoginController.LoginCallback;
 import client.model.ClientModel;
 import client.view.ContactListView;
+import client.view.TransferProgress;
 
 /*
     客户端主类，负责初始化客户端并管理控制器
@@ -129,6 +130,7 @@ public class Client implements LoginCallback {
         
         // 创建联系人列表视图
         contactListView = new ContactListView(chatController, model, model.getCurrentUser());
+        TransferProgress.beginSession(contactListView, messageSender.getSocket());
         //引用面板
         chatController.setContactListView(contactListView);
         // 注册模型观察者
@@ -158,6 +160,7 @@ public class Client implements LoginCallback {
 
     @Override
     public void onLogout() {
+        TransferProgress.endSession();
         loginController.closeConnection();
         // 移除模型观察者
         if (contactListView != null) {
@@ -191,4 +194,4 @@ public class Client implements LoginCallback {
     public void setMessageListener(MessageListener messageListener) {
         this.messageListener = messageListener;
     }
-} 
+}

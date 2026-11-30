@@ -26,6 +26,16 @@ public final class LifecycleChecks {
         while(System.nanoTime()<limit) { if(onEdt(c)){checks++;System.out.println("PASS "+name);return;} Thread.sleep(20); }
         throw new AssertionError(name);
     }
+    static ChatView findChat(java.awt.Component component, String target) {
+        if (component instanceof ChatView chat && chat.getTargetId().equals(target)) return chat;
+        if (component instanceof java.awt.Container container) {
+            for (java.awt.Component child : container.getComponents()) {
+                ChatView chat = findChat(child, target);
+                if (chat != null) return chat;
+            }
+        }
+        return null;
+    }
     static void transferAck(IntegrationChecks.Peer peer,Transfer_info part) throws Exception {
         peer.send(Transfer_info.message(part));
         long limit=System.nanoTime()+TimeUnit.SECONDS.toNanos(5);
@@ -52,7 +62,14 @@ public final class LifecycleChecks {
             waitFor(()->field(app,"contactListView")!=null&&!view.isVisible(),"contacts opens and login hides");
             try(IntegrationChecks.Peer peer=new IntegrationChecks.Peer(current.port,"bob")) {
                 waitFor(()->model.getOnlineUsers().contains("bob"),"production listener updates online list");
-                SwingUtilities.invokeAndWait(()->{try{((ContactListView)field(app,"contactListView")).openPrivateChat("bob");}catch(Exception e){throw new RuntimeException(e);}});
+                ContactListView workspace = (ContactListView) field(app, "contactListView");
+                SwingUtilities.invokeAndWait(() -> workspace.openPrivateChat("bob"));
+                waitFor(() -> {
+                    ChatView chat = findChat(workspace, "bob");
+                    return chat != null && chat.isShowing() && SwingUtilities.getWindowAncestor(chat) == workspace;
+                }, "private chat opens inside the contacts workspace");
+                ChatView[] embedded = new ChatView[1];
+                SwingUtilities.invokeAndWait(() -> embedded[0] = findChat(workspace, "bob"));
                 peer.send(IntegrationChecks.chat("bob","alice","production listener text",null));
                 waitFor(()->model.getMessageHistory().stream().anyMatch(m->"production listener text".equals(m.getText())),"production handler delivers text to model");
                 Transfer_info meta=new Transfer_info();meta.stage="BEGIN";meta.id=UUID.randomUUID().toString();meta.from="bob";meta.to="alice";meta.fileName="gui-image.png";
@@ -64,7 +81,8 @@ public final class LifecycleChecks {
                 waitFor(()->client.handler.FileMessageHandler.getImage(meta.id)!=null,"background image thumbnail decoded");
                 SwingUtilities.invokeAndWait(()->app.getChatController().logout());
                 waitFor(()->!model.isLoggedIn()&&model.getCurrentUser()==null&&field(app,"contactListView")==null&&view.isVisible(),"logout clears session and returns to login");
-                waitFor(()->Arrays.stream(java.awt.Window.getWindows()).noneMatch(w->w instanceof ChatView&&w.isDisplayable()),"logout disposes chat windows");
+                waitFor(() -> !workspace.isDisplayable() && !embedded[0].isDisplayable()
+                        && SwingUtilities.getWindowAncestor(embedded[0]) == null, "logout disposes embedded chats");
                 SwingUtilities.invokeAndWait(()->login.login("127.0.0.1",current.port,"carol","test-pass"));
                 waitFor(()->model.isLoggedIn()&&"carol".equals(model.getCurrentUser()),"same client can log into different account");
                 waitFor(()->model.getMessageHistory().isEmpty(),"previous account messages cleared");

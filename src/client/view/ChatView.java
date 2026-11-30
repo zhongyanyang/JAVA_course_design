@@ -1,45 +1,5 @@
 package client.view;
 
-import java.awt.BorderLayout;
-import java.awt.Color;
-import java.awt.Dimension;
-import java.awt.Font;
-import java.awt.FlowLayout;
-import java.awt.event.WindowAdapter;
-import java.awt.event.WindowEvent;
-import java.awt.event.MouseAdapter;
-import java.awt.event.MouseEvent;
-import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Set;
-import java.io.File;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
-
-import javax.swing.BorderFactory;
-import javax.swing.JButton;
-import javax.swing.JFileChooser;
-import javax.swing.JFrame;
-import javax.swing.JLabel;
-import javax.swing.JOptionPane;
-import javax.swing.JPanel;
-import javax.swing.JScrollPane;
-import javax.swing.JTextArea;
-import javax.swing.JTextField;
-import javax.swing.SwingUtilities;
-import javax.swing.UIManager;
-import javax.swing.border.EmptyBorder;
-import javax.swing.text.BadLocationException;
-import javax.swing.text.Document;
-import javax.swing.text.DefaultStyledDocument;
-import javax.swing.text.Style;
-import javax.swing.text.StyleConstants;
-import javax.swing.text.StyledDocument;
-import javax.swing.ImageIcon;
-import javax.swing.JTextPane;
-
 import client.controller.ChatController;
 import client.controller.VoiceCallController;
 import client.handler.FileMessageHandler;
@@ -47,645 +7,586 @@ import client.model.ClientModel;
 import client.model.ClientModel.ModelObserver;
 import client.model.ClientModel.UpdateType;
 import info.Chat_info;
+import info.Group_info;
+import info.Org_info;
+import io.FileIO;
 
-/**
- * 聊天窗口，提供单独的聊天界面
-*/
-public class ChatView extends JFrame implements ModelObserver {
-    private static final long serialVersionUID = 1L;
+import java.awt.*;
+import java.awt.event.*;
+import java.io.File;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Objects;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import javax.swing.*;
+import javax.swing.text.DefaultCaret;
+import javax.swing.text.DefaultEditorKit;
 
-    // 控制器和模型引用
-    private ChatController controller;
-    private ClientModel model;
-    private VoiceCallController voiceCallController; // 添加语音通话控制器引用
+import static client.view.UiTheme.*;
 
-    // 界面组件
-    private JTextPane messageDisplay;
-    private JTextField messageInput;
-    private JButton sendButton;
-    private JButton sendFileButton; // 发送文件按钮
-    private JButton sendImageButton; // 发送图片按钮
-    private JButton voiceCallButton; // 语音通话按钮
-    private JLabel statusLabel;
-    private StyledDocument document;
-    private Style defaultStyle;
-    private Style imageStyle;
+public class ChatView extends JPanel implements ModelObserver {
+    private static final DateTimeFormatter CLOCK = DateTimeFormatter.ofPattern("HH:mm:ss");
+    private static final Pattern SAVED_HEADER =
+            Pattern.compile("^((?:\\d{4}-\\d{2}-\\d{2}[ T])?\\d{2}:\\d{2}:\\d{2})\\|([^|]+)\\|(.*)$");
+    private static final Pattern SAVED_FILE =
+            Pattern.compile("(?m)^\\[点击此处下载文件: ([0-9a-f-]+)\\]\\r?$");
+    private static final Pattern SAVED_IMAGE =
+            Pattern.compile("(?m)^\\[图片ID:([0-9a-f-]+)\\]\\r?$");
+    private static final Color OWN_BUBBLE = new Color(0x0077CC);
+    private static final int BUBBLE_TEXT_WIDTH = 320;
 
-    // 聊天信息
-    private boolean isGroupChat;
-    private boolean isTeamChat; // 是否为小组的字段
-    private String targetId;  // 用户名或群组ID
-    private String targetName; // 显示名称
+    private final ChatController controller;
+    private final ClientModel model;
+    private final boolean groupChat;
+    private final boolean teamChat;
+    private final String targetId;
+    private final String targetName;
+    private final VoiceCallController voiceCallController;
+    private final MessageList messageList = new MessageList();
+    private final JScrollPane messageScroll = new JScrollPane(messageList);
+    private final JTextArea messageInput = new JTextArea(3, 30);
+    private final JLabel statusLabel = label("Enter 发送 · Shift+Enter 换行", 12, Font.PLAIN, MUTED);
+    private final JLabel conversationStatus = label("", 13, Font.PLAIN, MUTED);
+    private final JLabel empty = label("正在加载会话…", 15, Font.PLAIN, MUTED);
+    private final CardLayout transcriptLayout = new CardLayout();
+    private final JPanel transcript = panel(transcriptLayout, BACKGROUND);
+    private final List<Entry> pending = new ArrayList<>();
+    private boolean loading = true;
+    private boolean active;
+    private boolean closed;
+    private JDialog imagePreview;
 
-    // 日期格式化
-    private final DateTimeFormatter timeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
-    
-    // 文件下载链接正则表达式
-    private final Pattern FILE_DOWNLOAD_PATTERN = Pattern.compile("\\[点击此处下载文件: ([0-9a-f-]+)\\]");
-    // 图片标识符的正则表达式
-    private final Pattern IMAGE_PATTERN = Pattern.compile("\\[图片ID:([0-9a-f-]+)\\]");
-
-    /**
-     * 构造函数 - 用于单独的聊天窗口
-     * @param controller 聊天控制器
-     * @param model 客户端模型
-     * @param isGroupChat 是否为群聊
-     * @param targetId 目标ID（用户名或群组ID）
-     * @param targetName 目标名称（用于显示）
-     */
-    public ChatView(ChatController controller, ClientModel model, boolean isGroupChat, String targetId, String targetName,boolean isTeamChat) {
+    public ChatView(ChatController controller, ClientModel model, boolean isGroupChat,
+                    String targetId, String targetName, boolean isTeamChat) {
+        super(new BorderLayout());
         this.controller = controller;
         this.model = model;
-        this.isGroupChat = isGroupChat;
+        this.groupChat = isGroupChat;
+        this.teamChat = isTeamChat;
         this.targetId = targetId;
         this.targetName = targetName;
-        this.voiceCallController = controller.getVoiceCallController(); // 获取语音通话控制器
-        this.isTeamChat = isTeamChat;
-        // 设置窗口属性
-        setTitle(isGroupChat ? "群聊: " + targetName : "与 " + targetName + " 聊天");
-        setSize(600, 500);
-        setDefaultCloseOperation(JFrame.DISPOSE_ON_CLOSE);
-        setLocationRelativeTo(null);
+        voiceCallController = controller.getVoiceCallController();
 
-        try {
-            // 设置界面风格
-            UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());
-        } catch (Exception e) {
-            e.printStackTrace();
-        }
-
-        // 初始化界面
-        initComponents();
-
-        // 注册为模型观察者
+        setBackground(BACKGROUND);
+        add(createHeader(), BorderLayout.NORTH);
+        add(createTranscript(), BorderLayout.CENTER);
+        add(createComposer(), BorderLayout.SOUTH);
         model.addObserver(this);
-
-        // 将此视图设置到控制器中
         controller.setChatView(this);
-
-        // 添加窗口关闭事件处理
-        addWindowListener(new WindowAdapter() {
-            @Override
-            public void windowClosed(WindowEvent e) {
-                model.removeObserver(ChatView.this);
-                // 从控制器中移除此视图
-                controller.removeChatView(ChatView.this);
-            }
-        });
-
-        // 加载历史聊天记录
+        refreshConversationStatus();
         loadChatHistory();
     }
 
-    /**
-     * 初始化界面组件
-    */
-    private void initComponents() {
-        // 创建主面板
-        JPanel mainPanel = new JPanel(new BorderLayout(5, 5));
-        mainPanel.setBorder(new EmptyBorder(10, 10, 10, 10));
-
-        // 创建聊天面板
-        JPanel chatPanel = createChatPanel();
-
-        // 创建状态栏
-        statusLabel = new JLabel("就绪");
-        statusLabel.setBorder(BorderFactory.createEmptyBorder(5, 5, 5, 5));
-
-        // 组装主面板
-        mainPanel.add(chatPanel, BorderLayout.CENTER);
-        mainPanel.add(statusLabel, BorderLayout.SOUTH);
-
-        // 添加到窗口
-        setContentPane(mainPanel);
+    private JPanel createHeader() {
+        JPanel header = panel(new BorderLayout(12, 0), SURFACE);
+        header.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(0, 0, 1, 0, BORDER),
+                BorderFactory.createEmptyBorder(14, 20, 14, 20)));
+        header.add(avatar(targetName, 40), BorderLayout.WEST);
+        JPanel heading = panel(new BorderLayout(0, 2), SURFACE);
+        JLabel title = label(targetName, 19, Font.BOLD, TEXT);
+        title.setToolTipText("会话：" + targetName);
+        heading.add(title, BorderLayout.CENTER);
+        heading.add(conversationStatus, BorderLayout.SOUTH);
+        header.add(heading, BorderLayout.CENTER);
+        if (groupChat) {
+            JPanel tools = panel(new FlowLayout(FlowLayout.RIGHT, 0, 1), SURFACE);
+            JButton members = button("查看成员", false);
+            members.addActionListener(e -> showMembers());
+            tools.add(members);
+            header.add(tools, BorderLayout.EAST);
+        }
+        return header;
     }
 
-    /**
-     * 创建聊天面板
-    */
-    private JPanel createChatPanel() {
-        JPanel panel = new JPanel(new BorderLayout(5, 5));
+    private JPanel createTranscript() {
+        styleScroll(messageScroll);
+        messageScroll.setBorder(null);
+        messageScroll.getViewport().setBackground(BACKGROUND);
+        messageScroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+        empty.setHorizontalAlignment(SwingConstants.CENTER);
+        transcript.add(empty, "empty");
+        transcript.add(messageScroll, "messages");
+        return transcript;
+    }
 
-        // 创建聊天标题
-        JPanel titlePanel = new JPanel(new BorderLayout());
-        JLabel chatTitle = new JLabel(isGroupChat ? "群聊: " + targetName : "与 " + targetName + " 聊天");
-        chatTitle.setFont(new Font("宋体", Font.BOLD, 16));
-        chatTitle.setBorder(BorderFactory.createEmptyBorder(5, 5, 5, 5));
-        
-        titlePanel.add(chatTitle, BorderLayout.CENTER);
-
-        // 创建消息显示区域
-        document = new DefaultStyledDocument();
-        messageDisplay = new JTextPane(document);
-        messageDisplay.setEditable(false);
-        messageDisplay.setFont(new Font("宋体", Font.PLAIN, 14));
-        
-        // 创建默认样式
-        defaultStyle = messageDisplay.addStyle("defaultStyle", null);
-        
-        // 创建图片样式
-        imageStyle = messageDisplay.addStyle("imageStyle", null);
-        
-        // 添加鼠标点击事件监听器
-        messageDisplay.addMouseListener(new MouseAdapter() {
-            @Override
-            public void mouseClicked(MouseEvent e) {
-                handleFileDownloadClick(e);
-            }
+    private JPanel createComposer() {
+        JPanel composer = panel(new BorderLayout(0, 9), SURFACE);
+        composer.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(1, 0, 0, 0, BORDER),
+                BorderFactory.createEmptyBorder(10, 20, 12, 20)));
+        messageInput.setLineWrap(true);
+        messageInput.setWrapStyleWord(true);
+        styleInput(messageInput);
+        messageInput.setBackground(SURFACE);
+        messageInput.setBorder(BorderFactory.createEmptyBorder(5, 1, 5, 1));
+        messageInput.getAccessibleContext().setAccessibleName("输入消息");
+        messageInput.getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), "send");
+        messageInput.getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, InputEvent.SHIFT_DOWN_MASK),
+                DefaultEditorKit.insertBreakAction);
+        messageInput.getActionMap().put("send", new AbstractAction() {
+            @Override public void actionPerformed(ActionEvent e) { sendMessage(); }
         });
-        
-        // 添加滚动面板
-        JScrollPane scrollPane = new JScrollPane(messageDisplay);
-        scrollPane.setVerticalScrollBarPolicy(JScrollPane.VERTICAL_SCROLLBAR_ALWAYS);
+        JScrollPane inputScroll = new JScrollPane(messageInput);
+        styleScroll(inputScroll);
+        inputScroll.setBorder(null);
+        inputScroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+        composer.add(inputScroll, BorderLayout.CENTER);
 
-        // 创建输入区域
-        JPanel inputPanel = new JPanel(new BorderLayout());
-        messageInput = new JTextField();
-        messageInput.setFont(new Font("宋体", Font.PLAIN, 14));
-        messageInput.addActionListener(e -> sendMessage());
-        
-        JPanel buttonPanel = new JPanel(new FlowLayout(FlowLayout.RIGHT));
-        
-        sendButton = new JButton("发送");
-        sendButton.addActionListener(e -> sendMessage());
-        
-        sendFileButton = new JButton("发送文件");
-        sendFileButton.addActionListener(e -> sendFile());
-        
-        sendImageButton = new JButton("发送图片");
-        sendImageButton.addActionListener(e -> sendImage());
-        
-        voiceCallButton = new JButton("语音通话");
-        voiceCallButton.addActionListener(e -> initiateVoiceCall());
-        
-        buttonPanel.add(voiceCallButton);
-        buttonPanel.add(sendImageButton);
-        buttonPanel.add(sendFileButton);
-        buttonPanel.add(sendButton);
-        
-        inputPanel.add(messageInput, BorderLayout.CENTER);
-        inputPanel.add(buttonPanel, BorderLayout.EAST);
-
-        // 组装面板
-        panel.add(titlePanel, BorderLayout.NORTH);
-        panel.add(scrollPane, BorderLayout.CENTER);
-        panel.add(inputPanel, BorderLayout.SOUTH);
-
-        return panel;
-    }
-    
-    /**
-     * 处理文件下载点击事件
-     * @param e 鼠标事件
-     */
-    private void handleFileDownloadClick(MouseEvent e) {
-        try {
-            int offset = messageDisplay.viewToModel2D(e.getPoint());
-            String text = document.getText(0, document.getLength());
-            
-            // 查找点击位置所在的行
-            int lineStart = text.lastIndexOf('\n', offset) + 1;
-            int lineEnd = text.indexOf('\n', offset);
-            if (lineEnd == -1) {
-                lineEnd = text.length();
+        JPanel footer = panel(new BorderLayout(6, 0), SURFACE);
+        JPanel attachments = panel(new FlowLayout(FlowLayout.LEFT, 6, 0), SURFACE);
+        if (!teamChat) {
+            JButton image = button("发送图片", false);
+            image.addActionListener(e -> sendImage());
+            attachments.add(image);
+            JButton file = button("发送文件", false);
+            file.addActionListener(e -> sendFile());
+            attachments.add(file);
+            if (voiceCallController != null) {
+                JButton call = button("语音通话", false);
+                call.addActionListener(e -> initiateVoiceCall());
+                attachments.add(call);
             }
-            
-            String line = text.substring(lineStart, lineEnd);
-            
-            // 检查是否点击了文件下载链接
-            Matcher fileMatcher = FILE_DOWNLOAD_PATTERN.matcher(line);
-            if (fileMatcher.find()) {
-                String fileId = fileMatcher.group(1);
-                FileMessageHandler.downloadFile(fileId);
-                return;
-            }
-            
-            // 检查是否点击了图片标识符
-            Matcher imageMatcher = IMAGE_PATTERN.matcher(line);
-            if (imageMatcher.find()) {
-                String imageId = imageMatcher.group(1);
-                displayImage(imageId);
-            }
-        } catch (BadLocationException ex) {
-            System.err.println("处理点击事件时出错: " + ex.getMessage());
         }
+        footer.add(attachments, BorderLayout.WEST);
+        statusLabel.setHorizontalAlignment(SwingConstants.RIGHT);
+        footer.add(statusLabel, BorderLayout.CENTER);
+        JButton send = button("发送", true);
+        send.addActionListener(e -> sendMessage());
+        footer.add(send, BorderLayout.EAST);
+        composer.add(footer, BorderLayout.SOUTH);
+        return composer;
     }
-    
-    /**
-     * 显示图片
-     * @param imageId 图片ID
-     */
-    private void displayImage(String imageId) {
-        ImageIcon image = FileMessageHandler.getImage(imageId);
-        if (image != null) {
-            // 创建一个新窗口显示原始大小的图片
-            JFrame imageFrame = new JFrame("图片查看");
-            JLabel imageLabel = new JLabel(image);
-            JScrollPane scrollPane = new JScrollPane(imageLabel);
-            
-            imageFrame.getContentPane().add(scrollPane);
-            imageFrame.setSize(800, 600);
-            imageFrame.setLocationRelativeTo(null);
-            imageFrame.setVisible(true);
+
+    private List<String> members() {
+        int id = Integer.parseInt(targetId);
+        if (teamChat) {
+            Org_info team = model.getOrgs().get(id);
+            return team == null ? List.of() : List.copyOf(team.getMembers());
+        }
+        Group_info group = model.getGroups().get(id);
+        return group == null ? List.of() : List.copyOf(group.getMembers());
+    }
+
+    private void showMembers() {
+        List<String> online = model.getOnlineUsers();
+        List<String> names = members().stream().sorted(String.CASE_INSENSITIVE_ORDER).toList();
+        JList<String> list = new JList<>(names.stream()
+                .map(name -> name + (online.contains(name) ? "　在线" : "　离线")).toArray(String[]::new));
+        list.setFont(font(14, Font.PLAIN));
+        list.setBackground(SURFACE);
+        list.setForeground(TEXT);
+        list.setFixedCellHeight(29);
+        JScrollPane scroll = new JScrollPane(list);
+        styleScroll(scroll);
+        scroll.setPreferredSize(new Dimension(260, Math.min(280, Math.max(85, names.size() * 29 + 5))));
+        JOptionPane.showMessageDialog(this, scroll, "会话成员", JOptionPane.PLAIN_MESSAGE);
+    }
+
+    private void refreshConversationStatus() {
+        if (groupChat) {
+            conversationStatus.setText((teamChat ? "小组" : "群聊") + " · " + members().size() + " 位成员");
+            conversationStatus.setForeground(MUTED);
         } else {
-            JOptionPane.showMessageDialog(null, "无法加载图片，可能已过期或不可用", "错误", JOptionPane.ERROR_MESSAGE);
+            boolean online = model.getOnlineUsers().contains(targetId);
+            conversationStatus.setText(online ? "私聊 · 对方在线" : "私聊 · 对方离线");
+            conversationStatus.setForeground(online ? SUCCESS : MUTED);
         }
     }
 
-    /**
-     * 发送消息
-    */
     private void sendMessage() {
-        String message = messageInput.getText().trim();
-        if (message.isEmpty()) {
-            showError("消息不能为空");
+        String message = messageInput.getText();
+        if (message.isBlank()) {
+            messageInput.requestFocusInWindow();
             return;
         }
-
-        // 发送消息到服务器，不在本地显示，等待服务器回传
-        if (isGroupChat&&!isTeamChat) {
-            controller.sendGroupMessage(targetId, message);
-        } else if(isTeamChat){
-            controller.sendTeamMessage(targetId, message);
-        }else{
-            controller.sendPrivateMessage(targetId, message);
+        boolean written;
+        if (teamChat) written = controller.sendTeamMessage(targetId, message);
+        else if (groupChat) written = controller.sendGroupMessage(targetId, message);
+        else written = controller.sendPrivateMessage(targetId, message);
+        if (written) {
+            clearMessageInput();
+            updateStatus("Enter 发送 · Shift+Enter 换行");
         }
-        
-        // 只清空输入框，不显示消息
-        clearMessageInput();
     }
-    
-    /**
-     * 发送文件
-     */
+
     private void sendFile() {
-        if (isTeamChat) { showError("请在所属群聊中发送文件"); return; }
-        JFileChooser fileChooser = new JFileChooser();
-        fileChooser.setDialogTitle("选择要发送的文件");
-        
-        int result = fileChooser.showOpenDialog(this);
-        if (result == JFileChooser.APPROVE_OPTION) {
-            File selectedFile = fileChooser.getSelectedFile();
-            
-            // 询问文件描述
-            String description = JOptionPane.showInputDialog(this, "请输入文件描述（可选）:", "文件描述", JOptionPane.QUESTION_MESSAGE);
-            
-            // 发送文件
-            boolean success;
-            String currentUser = controller.getCurrentUsername();
-            
-            if (isGroupChat) {
-                try {
-                    int groupId = Integer.parseInt(targetId);
-                    success = controller.sendGroupFile(currentUser, groupId, selectedFile, description);
-                } catch (NumberFormatException e) {
-                    showError("群组ID格式错误");
-                    return;
-                }
-            } else {
-                success = controller.sendPrivateFile(currentUser, targetId, selectedFile, description);
-            }
-            
-            if (success) {
-                showMessage("文件发送请求已提交");
-            } else {
-                showError("文件发送失败，请检查网络连接");
-            }
-        }
+        JFileChooser chooser = new JFileChooser();
+        chooser.setDialogTitle("选择要发送的文件");
+        if (chooser.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) return;
+        File selected = chooser.getSelectedFile();
+        String description = JOptionPane.showInputDialog(this, "文件说明（可选）", "发送文件",
+                JOptionPane.PLAIN_MESSAGE);
+        if (description == null) return;
+        String currentUser = controller.getCurrentUsername();
+        boolean queued = groupChat
+                ? controller.sendGroupFile(currentUser, Integer.parseInt(targetId), selected, description)
+                : controller.sendPrivateFile(currentUser, targetId, selected, description);
+        if (queued) updateStatus("已加入传输队列");
     }
 
-    /**
-     * 发送图片
-     */
     private void sendImage() {
-        if (isTeamChat) { showError("请在所属群聊中发送图片"); return; }
-        if (isGroupChat) {
-            controller.sendGroupImage(targetId);
-        } else {
-            controller.sendPrivateImage(targetId);
-        }
+        if (groupChat) controller.sendGroupImage(targetId);
+        else controller.sendPrivateImage(targetId);
     }
 
-    /**
-     * 发起语音通话
-     */
     private void initiateVoiceCall() {
-        if (voiceCallController == null) {
-            showError("实验模式未启用原项目的 P2P 语音功能");
-            return;
-        }
-        
-        try {
-            if (isGroupChat) {
-                // 获取群组成员列表
-                List<String> participants = controller.getGroupMembers(targetId);
-                if (participants == null || participants.isEmpty()) {
-                    showError("无法获取群组成员信息");
-                    return;
-                }
-                
-                // 过滤掉当前用户
-                String currentUser = controller.getCurrentUsername();
-                participants.removeIf(username -> username.equals(currentUser));
-                
-                if (participants.isEmpty()) {
-                    showError("群组中没有其他成员");
-                    return;
-                }
-                
-                // 发起群组语音会议
-                voiceCallController.initiateConference(participants);
-                
-                // 显示提示消息
-                displayMessage("系统消息: 已发起群组语音会议");
-            } else {
-                // 发起一对一语音通话
-                voiceCallController.initiateCall(targetId);
-                
-                // 显示提示消息
-                displayMessage("系统消息: 正在呼叫 " + targetName);
-            }
-        } catch (Exception e) {
-            showError("发起语音通话失败: " + e.getMessage());
-            e.printStackTrace();
-        }
-    }
-
-    /**
-     * 加载历史聊天记录
-     */
-    private void loadChatHistory() {
-        Chat_info chatInfo = new Chat_info();
-        chatInfo.setType(isGroupChat);
-        
-        if (isGroupChat) {
-            try {
-                int groupId = Integer.parseInt(targetId);
-                chatInfo.setGroup_id(groupId);
-            } catch (NumberFormatException e) {
-                showError("群组ID格式错误");
+        if (groupChat) {
+            List<String> participants = members().stream()
+                    .filter(user -> !user.equals(controller.getCurrentUsername())).toList();
+            if (participants.isEmpty()) {
+                showError("群聊中没有其他成员");
                 return;
             }
+            voiceCallController.initiateConference(new ArrayList<>(participants));
+            showMessage("已发起群组语音会议");
         } else {
-            chatInfo.setFrom_username(controller.getCurrentUsername());
-            chatInfo.setTo_username(targetId);
+            voiceCallController.initiateCall(targetId);
+            showMessage("正在呼叫 " + targetName);
         }
-        
-        // 显示加载提示
-        try {
-            document.remove(0, document.getLength());
-            document.insertString(0, "正在加载消息...\n", defaultStyle);
-        } catch (BadLocationException e) {
-            System.err.println("显示加载提示时出错: " + e.getMessage());
+    }
+
+    private void loadChatHistory() {
+        Chat_info query = new Chat_info();
+        query.setType(groupChat);
+        query.setIsOrg(teamChat);
+        if (groupChat) query.setGroup_id(Integer.parseInt(targetId));
+        else {
+            query.setFrom_username(controller.getCurrentUsername());
+            query.setTo_username(targetId);
         }
-        
-        // 获取未读消息
-        List<Chat_info> unreadMessages = model.getUnreadMessages(isGroupChat, targetId);
-        
-        controller.loadChatHistory(chatInfo, history -> {
+        List<Chat_info> unread = model.getUnreadMessages(groupChat, teamChat, targetId);
+        controller.loadChatHistory(query, history -> {
+            List<Entry> entries = parseHistory(history);
             SwingUtilities.invokeLater(() -> {
-                try {
-                    document.remove(0, document.getLength());
-                    
-                    // 使用Set去重，避免重复显示相同的消息
-                    Set<String> uniqueMessages = new HashSet<>();
-                    
-                    // 显示历史消息
-                    if (history != null && !history.isEmpty()) {
-                        for (String line : history) {
-                            // 解析保存的消息格式: 时间戳|发送者|消息内容
-                            String[] parts = line.split("\\|", 3);
-                            if (parts.length >= 3) {
-                                String timestamp = parts[0];
-                                String sender = parts[1];
-                                String text = parts[2];
-                                
-                                // 尝试解析并格式化时间戳
-                                try {
-                                    // 如果时间戳只包含时分秒，添加当前日期
-                                    if (timestamp.matches("\\d{2}:\\d{2}:\\d{2}")) {
-                                        LocalDateTime now = LocalDateTime.now();
-                                        timestamp = now.format(DateTimeFormatter.ofPattern("yyyy-MM-dd")) + " " + timestamp;
-                                    }
-                                    // 如果时间戳格式不符合预期，保持原样
-                                } catch (Exception e) {
-                                    // 保持原始时间戳
-                                }
-                                
-                                // 构建格式化的消息
-                                String formattedMessage = "[" + timestamp + "] " + sender + ": " + text;
-                                
-                                // 如果是新消息，则添加到显示中
-                                if (uniqueMessages.add(formattedMessage)) {
-                                    document.insertString(document.getLength(), formattedMessage + "\n", defaultStyle);
-                                }
-                            } else {
-                                // 如果格式不正确，直接显示原始行
-                                document.insertString(document.getLength(), line + "\n", defaultStyle);
-                            }
-                        }
-                    }
-                    
-                    // 显示未读消息，如果有的话
-                    if (!unreadMessages.isEmpty()) {
-                        // 添加分隔线，标记未读消息的开始
-                        document.insertString(document.getLength(), "\n----- 以下是未读消息 -----\n\n", defaultStyle);
-                        
-                        // 遍历未读消息并显示
-                        for (Chat_info msg : unreadMessages) {
-                            String timestamp = LocalDateTime.now().format(timeFormatter);
-                            String sender = msg.getFrom_username();
-                            String text = msg.getText();
-                            
-                            // 显示未读消息
-                            document.insertString(document.getLength(), "[" + timestamp + "] " + sender + ": " + text + "\n", defaultStyle);
-                        }
-                    }
-                    
-                    // 滚动到最底部
-                    messageDisplay.setCaretPosition(document.getLength());
-                    
-                    // 将未读消息标记为已读
-                    if (!unreadMessages.isEmpty()) {
-                        model.markMessagesAsRead(isGroupChat, targetId);
-                    }
-                } catch (BadLocationException e) {
-                    System.err.println("加载历史记录时出错: " + e.getMessage());
+                if (closed) return;
+                Set<MessageKey> saved = new HashSet<>();
+                for (Entry entry : entries) {
+                    appendEntry(entry);
+                    saved.add(new MessageKey(entry.sender(), entry.text()));
                 }
+                for (Chat_info message : unread) {
+                    Entry entry = entryOf(message);
+                    if (!saved.contains(new MessageKey(entry.sender(), entry.text()))) appendEntry(entry);
+                }
+                pending.forEach(this::appendEntry);
+                pending.clear();
+                loading = false;
+                empty.setText("这段会话还没有消息");
+                messageList.revalidate();
+                messageList.repaint();
+                scrollToBottom();
             });
         });
     }
 
-    /**
-     * 显示消息
-    */
-    public void displayMessage(String message) {
-        SwingUtilities.invokeLater(() -> {
-            try {
-                // 添加时间戳
-                String timestamp = LocalDateTime.now().format(timeFormatter);
-                String formattedMessage = "[" + timestamp + "] " + message;
-                document.insertString(document.getLength(), formattedMessage + "\n", defaultStyle);
-                // 滚动到底部
-                messageDisplay.setCaretPosition(document.getLength());
-            } catch (BadLocationException e) {
-                System.err.println("添加消息时出错: " + e.getMessage());
-            }
-        });
-    }
-
-    /**
-     * 清空消息输入框
-    */
-    public void clearMessageInput() {
-        SwingUtilities.invokeLater(() -> {
-            messageInput.setText("");
-            messageInput.requestFocus();
-        });
-    }
-
-    /**
-     * 显示错误消息
-    */
-    public void showError(String error) {
-            JOptionPane.showMessageDialog(this, error, "错误", JOptionPane.ERROR_MESSAGE);
-    }
-
-    /**
-     * 显示提示消息
-    */
-    public void showMessage(String message) {
-        JOptionPane.showMessageDialog(this, message, "提示", JOptionPane.INFORMATION_MESSAGE);
-    }
-
-    /**
-     * 更新状态标签
-     */
-    public void updateStatus(String status) {
-        statusLabel.setText(status);
-    }
-
-    /**
-     * 模型更新回调
-    */
-    @Override
-    public void onModelUpdate(UpdateType updateType) {
-        if (updateType == UpdateType.CHAT) {
-            Chat_info lastChat = model.getLastChatMessage();
-            if (lastChat != null) {
-                // 检查消息是否与当前聊天相关
-                boolean relevant = false;
-                
-                if (isGroupChat && lastChat.isType()) {
-                    // 群聊消息
-                    try {
-                        int groupId = Integer.parseInt(targetId);
-                        if (lastChat.getGroup_id() == groupId) {
-                            relevant = true;
-                        }
-                    } catch (NumberFormatException e) {
-                        // 忽略错误
-                    }
-                } else if (!isGroupChat && !lastChat.isType()) {
-                    // 私聊消息
-                    String from = lastChat.getFrom_username();
-                    String to = lastChat.getTo_username();
-                    String currentUser = controller.getCurrentUsername();
-                    
-                    // 如果消息是当前用户与目标用户之间的
-                    if ((from.equals(currentUser) && to.equals(targetId)) ||
-                        (from.equals(targetId) && to.equals(currentUser))) {
-                        relevant = true;
-                    }
-                }
-                
-                // 如果消息与当前聊天相关，则显示
-                if (relevant) {
-                    String from = lastChat.getFrom_username();
-                    String text = lastChat.getText();
-                    displayMessage(from + ": " + text);
-                    
-                    // 如果消息不是由当前用户发送的，则标记为已读
-                    if (!lastChat.getFrom_username().equals(controller.getCurrentUsername())) {
-                        // 将当前聊天的所有未读消息标记为已读
-                        model.markMessagesAsRead(isGroupChat, targetId);
-                    }
-                }
-            }
-        }
-    }
-    
-    // 为了兼容旧代码添加的方法
-    public void updateUserList() {}
-    public void updateGroupList() {}
-
-    /**
-     * 返回聊天是否为群聊
-     * @return 是否为群聊
-     */
-    public boolean isGroupChat() {
-        return isGroupChat;
-    }
-    
-    /**
-     * 获取目标ID（用户名或群组ID）
-     * @return 目标ID
-     */
-    public String getTargetId() {
-        return targetId;
-    }
-
-    @Override public void dispose() {
-        model.removeObserver(this);
-        controller.removeChatView(this);
-        super.dispose();
-    }
-
-    /**
-     * 添加消息到聊天窗口
-     * @param message 消息文本
-     */
-    public void addMessage(String message) {
-        try {
-            // 检查消息中是否包含图片标识符
-            Matcher matcher = IMAGE_PATTERN.matcher(message);
-            
-            if (matcher.find()) {
-                // 如果包含图片标识符，分割消息并插入图片
-                int start = matcher.start();
-                int end = matcher.end();
-                String imageId = matcher.group(1);
-                
-                // 添加消息前半部分
-                document.insertString(document.getLength(), message.substring(0, start), defaultStyle);
-                
-                // 获取并添加图片
-                ImageIcon image = FileMessageHandler.getImage(imageId);
-                if (image != null) {
-                    StyleConstants.setIcon(imageStyle, image);
-                    document.insertString(document.getLength(), " ", imageStyle);
-                    document.insertString(document.getLength(), "\n点击图片查看原图", defaultStyle);
-                } else {
-                    // 如果图片加载失败，显示文本
-                    document.insertString(document.getLength(), "[图片]", defaultStyle);
-                }
-                
-                // 添加消息后半部分（如果有）
-                if (end < message.length()) {
-                    document.insertString(document.getLength(), message.substring(end), defaultStyle);
-                }
+    private static List<Entry> parseHistory(List<String> lines) {
+        List<Entry> history = new ArrayList<>();
+        String time = "";
+        String sender = "";
+        StringBuilder body = null;
+        for (String line : lines) {
+            Matcher header = SAVED_HEADER.matcher(line);
+            if (header.matches()) {
+                if (body != null) history.add(savedEntry(time, sender, body.toString()));
+                time = header.group(1);
+                sender = header.group(2);
+                body = new StringBuilder(header.group(3));
+            } else if (body == null) {
+                history.add(new Entry("", "", line));
             } else {
-                // 如果不包含图片标识符，直接添加消息
-                document.insertString(document.getLength(), message, defaultStyle);
+                body.append('\n').append(line);
             }
-            
-            // 添加换行
-            document.insertString(document.getLength(), "\n", defaultStyle);
-            
-            // 滚动到底部
-            messageDisplay.setCaretPosition(document.getLength());
-        } catch (BadLocationException e) {
-            System.err.println("添加消息时出错: " + e.getMessage());
+        }
+        if (body != null) history.add(savedEntry(time, sender, body.toString()));
+        return history;
+    }
+
+    private static Entry savedEntry(String time, String sender, String body) {
+        return time.contains("T")
+                ? new Entry(time.replace('T', ' '), sender, FileIO.decodeChatRecordText(body))
+                : new Entry(time, sender, body);
+    }
+
+    private static Entry entryOf(Chat_info message) {
+        return new Entry(LocalDateTime.now().format(CLOCK), message.getFrom_username(), message.getText());
+    }
+
+    private void appendEntry(Entry entry) {
+        boolean own = Objects.equals(entry.sender(), controller.getCurrentUsername());
+        JPanel row = panel(new BorderLayout(), BACKGROUND);
+        row.setBorder(BorderFactory.createEmptyBorder(0, 0, 13, 0));
+        if (entry.sender().isEmpty()) {
+            JLabel notice = label(entry.text(), 12, Font.PLAIN, MUTED);
+            notice.setHorizontalAlignment(SwingConstants.CENTER);
+            row.add(notice, BorderLayout.CENTER);
+        } else {
+            JPanel cluster = panel(new BorderLayout(9, 0), BACKGROUND);
+            JPanel profile = panel(new BorderLayout(), BACKGROUND);
+            profile.add(avatar(entry.sender(), 32), BorderLayout.NORTH);
+            cluster.add(profile, own ? BorderLayout.EAST : BorderLayout.WEST);
+
+            String time = displayTime(entry.time());
+            String detail = groupChat && !own ? entry.sender() + "   " + time : time;
+            JLabel meta = label(detail, 12, Font.PLAIN, MUTED);
+            meta.setHorizontalAlignment(own ? SwingConstants.RIGHT : SwingConstants.LEFT);
+            JPanel message = panel(new BorderLayout(0, 4), BACKGROUND);
+            message.add(meta, BorderLayout.NORTH);
+            message.add(createBubble(entry.text(), own), BorderLayout.CENTER);
+            cluster.add(message, BorderLayout.CENTER);
+            row.add(cluster, own ? BorderLayout.EAST : BorderLayout.WEST);
+        }
+        boolean firstMessage = !messageList.hasMessages();
+        messageList.append(row);
+        if (firstMessage) transcriptLayout.show(transcript, "messages");
+    }
+
+    private static String displayTime(String time) {
+        if (time.length() >= 16) {
+            return time.startsWith(LocalDate.now() + " ") ? time.substring(11, 16) : time.substring(0, 16);
+        }
+        return time.length() >= 5 ? time.substring(0, 5) : time;
+    }
+
+    private JPanel createBubble(String body, boolean own) {
+        Color fill = own ? OWN_BUBBLE : SURFACE;
+        JPanel bubble = new JPanel(new BorderLayout(0, 8)) {
+            @Override protected void paintComponent(Graphics graphics) {
+                Graphics2D g = (Graphics2D) graphics.create();
+                g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                g.setColor(fill);
+                g.fillRoundRect(0, 0, getWidth(), getHeight(), 17, 17);
+                g.dispose();
+                super.paintComponent(graphics);
+            }
+        };
+        bubble.setOpaque(false);
+        bubble.setBorder(BorderFactory.createEmptyBorder(8, 12, 8, 12));
+        addBubbleContent(bubble, body == null ? "" : body, own);
+        return bubble;
+    }
+
+    private void addBubbleContent(JPanel bubble, String body, boolean own) {
+        Color foreground = own ? ON_ACCENT : TEXT;
+        Matcher file = SAVED_FILE.matcher(body);
+        if (!file.find() || !(body.startsWith("[文件] ") || body.startsWith("[图片] "))) {
+            bubble.add(messageText(body, foreground), BorderLayout.CENTER);
+            return;
+        }
+        String id = file.group(1);
+        String caption = SAVED_IMAGE.matcher(body.substring("[文件] ".length(), file.start()))
+                .replaceAll("").stripTrailing();
+        bubble.add(messageText(caption, foreground), BorderLayout.NORTH);
+        if (FileMessageHandler.getFileInfo(id) == null) {
+            bubble.add(label("附件已失效", 12, Font.PLAIN, own ? ON_ACCENT : MUTED), BorderLayout.SOUTH);
+            return;
+        }
+
+        JPanel controls = new JPanel(new FlowLayout(FlowLayout.LEADING, 6, 0));
+        controls.setOpaque(false);
+        ImageIcon thumbnail = FileMessageHandler.getImage(id);
+        if (thumbnail != null) {
+            JLabel image = new JLabel(thumbnail, SwingConstants.LEFT);
+            bubble.add(image, BorderLayout.CENTER);
+            JButton preview = button("预览图片", false);
+            preview.addActionListener(e -> showImagePreview(id));
+            controls.add(preview);
+        }
+        JButton save = button("另存为…", false);
+        save.addActionListener(e -> FileMessageHandler.downloadFile(this, id));
+        controls.add(save);
+        bubble.add(controls, BorderLayout.SOUTH);
+    }
+
+    private static JTextArea messageText(String text, Color foreground) {
+        JTextArea area = new JTextArea();
+        ((DefaultCaret) area.getCaret()).setUpdatePolicy(DefaultCaret.NEVER_UPDATE);
+        area.setText(text);
+        area.setFont(font(14, Font.PLAIN));
+        area.setForeground(foreground);
+        area.setSelectionColor(BORDER);
+        area.setSelectedTextColor(TEXT);
+        area.setOpaque(false);
+        area.setEditable(false);
+        area.setBorder(BorderFactory.createEmptyBorder());
+        int width = Math.max(14, Math.min(BUBBLE_TEXT_WIDTH, area.getPreferredSize().width + 1));
+        area.setLineWrap(true);
+        area.setWrapStyleWord(true);
+        area.setSize(width, Integer.MAX_VALUE);
+        area.setPreferredSize(new Dimension(width, area.getPreferredSize().height));
+        return area;
+    }
+
+    private void showImagePreview(String id) {
+        ImageIcon preview = FileMessageHandler.getImage(id);
+        if (preview == null) {
+            showError("图片预览不可用");
+            return;
+        }
+        if (imagePreview != null) imagePreview.dispose();
+        JDialog dialog = new JDialog(SwingUtilities.getWindowAncestor(this), "图片预览", Dialog.ModalityType.MODELESS);
+        imagePreview = dialog;
+        JPanel content = panel(new BorderLayout(0, 9), SURFACE);
+        content.setBorder(BorderFactory.createEmptyBorder(14, 14, 14, 14));
+        content.add(new JLabel(preview, SwingConstants.CENTER), BorderLayout.CENTER);
+        JButton save = button("保存原图…", true);
+        save.addActionListener(e -> FileMessageHandler.downloadFile(dialog, id));
+        content.add(save, BorderLayout.SOUTH);
+        dialog.setContentPane(content);
+        dialog.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
+        dialog.pack();
+        dialog.setMinimumSize(new Dimension(230, 130));
+        dialog.setLocationRelativeTo(this);
+        dialog.setVisible(true);
+    }
+
+    private boolean isAtBottom() {
+        JScrollBar bar = messageScroll.getVerticalScrollBar();
+        return bar.getValue() + bar.getVisibleAmount() >= bar.getMaximum() - 20;
+    }
+
+    private void scrollToBottom() {
+        SwingUtilities.invokeLater(() -> {
+            if (closed) return;
+            JScrollBar bar = messageScroll.getVerticalScrollBar();
+            bar.setValue(bar.getMaximum());
+        });
+    }
+
+    private static final class MessageList extends JPanel implements Scrollable {
+        private final JPanel rows = new JPanel();
+
+        MessageList() {
+            super(new BorderLayout());
+            setBackground(BACKGROUND);
+            setBorder(BorderFactory.createEmptyBorder(19, 20, 7, 16));
+            rows.setOpaque(false);
+            rows.setLayout(new BoxLayout(rows, BoxLayout.Y_AXIS));
+            add(rows, BorderLayout.NORTH);
+        }
+
+        boolean hasMessages() { return rows.getComponentCount() > 0; }
+        void append(JPanel row) { rows.add(row); }
+        @Override public Dimension getPreferredScrollableViewportSize() { return getPreferredSize(); }
+        @Override public boolean getScrollableTracksViewportWidth() { return true; }
+        @Override public boolean getScrollableTracksViewportHeight() { return false; }
+        @Override public int getScrollableUnitIncrement(Rectangle visibleRect, int orientation, int direction) {
+            return 20;
+        }
+        @Override public int getScrollableBlockIncrement(Rectangle visibleRect, int orientation, int direction) {
+            return Math.max(20, visibleRect.height - 20);
         }
     }
+
+    private boolean isRelevant(Chat_info message) {
+        if (groupChat) {
+            return message.isType() && message.isOrg() == teamChat
+                    && targetId.equals(String.valueOf(message.getGroup_id()));
+        }
+        String current = controller.getCurrentUsername();
+        return !message.isType()
+                && ((Objects.equals(message.getFrom_username(), current) && targetId.equals(message.getTo_username()))
+                || (targetId.equals(message.getFrom_username()) && Objects.equals(message.getTo_username(), current)));
+    }
+
+    @Override public void onModelUpdate(UpdateType updateType) {
+        if (updateType == UpdateType.CHAT) {
+            Chat_info message = model.getLastChatMessage();
+            if (message != null && isRelevant(message)) {
+                onEdt(() -> {
+                    if (closed) return;
+                    addEntry(entryOf(message));
+                    if (active) model.markMessagesAsRead(groupChat, teamChat, targetId);
+                });
+            }
+        } else if (updateType == UpdateType.USERS || updateType == UpdateType.GROUPS
+                || updateType == UpdateType.ORGANIZATIONS) {
+            onEdt(this::refreshConversationStatus);
+        }
+    }
+
+    private void addEntry(Entry entry) {
+        onEdt(() -> {
+            if (closed) return;
+            if (loading) {
+                pending.add(entry);
+                return;
+            }
+            boolean followMessages = isAtBottom();
+            appendEntry(entry);
+            messageList.revalidate();
+            messageList.repaint();
+            if (followMessages) scrollToBottom();
+        });
+    }
+
+    public void setConversationActive(boolean active) {
+        onEdt(() -> {
+            if (closed) return;
+            this.active = active;
+            if (active) model.markMessagesAsRead(groupChat, teamChat, targetId);
+        });
+    }
+
+    public void requestComposerFocus() { onEdt(messageInput::requestFocusInWindow); }
+
+    public void displayMessage(String message) { addEntry(new Entry("", "", message)); }
+    public void addMessage(String message) { displayMessage(message); }
+    public void clearMessageInput() {
+        onEdt(() -> {
+            messageInput.setText("");
+            messageInput.requestFocusInWindow();
+        });
+    }
+    public void showError(String error) {
+        onEdt(() -> {
+            statusLabel.setForeground(DANGER);
+            statusLabel.setText(error);
+            statusLabel.setToolTipText(error);
+        });
+    }
+    public void showMessage(String message) { updateStatus(message); }
+    public void updateStatus(String status) {
+        onEdt(() -> {
+            statusLabel.setForeground(MUTED);
+            statusLabel.setText(status);
+            statusLabel.setToolTipText(status);
+        });
+    }
+    public void updateUserList() { onEdt(this::refreshConversationStatus); }
+    public void updateGroupList() { onEdt(this::refreshConversationStatus); }
+    public boolean isGroupChat() { return groupChat; }
+    public boolean isTeamChat() { return teamChat; }
+    public String getTargetId() { return targetId; }
+
+    public void dispose() {
+        onEdt(() -> {
+            if (closed) return;
+            closed = true;
+            if (imagePreview != null) imagePreview.dispose();
+            pending.clear();
+            model.removeObserver(this);
+            controller.removeChatView(this);
+            Container parent = getParent();
+            if (parent != null) {
+                parent.remove(this);
+                parent.revalidate();
+                parent.repaint();
+            }
+        });
+    }
+
+    private static void onEdt(Runnable run) {
+        if (SwingUtilities.isEventDispatchThread()) run.run();
+        else SwingUtilities.invokeLater(run);
+    }
+
+    private record Entry(String time, String sender, String text) {}
+    private record MessageKey(String sender, String text) {}
 }

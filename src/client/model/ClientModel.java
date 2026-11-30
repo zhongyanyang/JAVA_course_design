@@ -34,7 +34,7 @@ public class ClientModel {
     private boolean loggedIn;
     
     // 未读消息映射表 <聊天对象ID, 未读消息列表>
-    // 聊天对象ID格式：private:username 或 group:groupId
+    // 聊天对象 ID 加上私聊、群聊或小组的前缀。
     private Map<String, List<Chat_info>> unreadMessages;
     
     // 观察者列表
@@ -145,7 +145,8 @@ public class ClientModel {
     }
 
     public void removeOrg(int orgId) {
-        groups.remove(orgId);
+        orgs.remove(orgId);
+        unreadMessages.remove(chatKey(true, true, String.valueOf(orgId)));
         notifyObservers(UpdateType.ORGANIZATIONS);
     }
     public Map<Integer, Org_info> getOrgs() {
@@ -161,19 +162,9 @@ public class ClientModel {
         
         // 如果消息不是当前用户发送的，则添加到未读消息列表
         if (!message.getFrom_username().equals(currentUser)) {
-            String chatId;
-            if (message.isType()) {
-                // 群聊消息
-                chatId = "group:" + message.getGroup_id();
-            } else {
-                // 私聊消息
-                chatId = "private:" + message.getFrom_username();
-            }
-            
-            // 获取或创建未读消息列表
-            List<Chat_info> unread = unreadMessages.getOrDefault(chatId, new ArrayList<>());
-            unread.add(message);
-            unreadMessages.put(chatId, unread);
+            String targetId = message.isType() ? String.valueOf(message.getGroup_id()) : message.getFrom_username();
+            String chatId = chatKey(message.isType(), message.isOrg(), targetId);
+            unreadMessages.computeIfAbsent(chatId, key -> new ArrayList<>()).add(message);
         }
         
         notifyObservers(UpdateType.CHAT);
@@ -200,7 +191,11 @@ public class ClientModel {
      * @return 未读消息列表
      */
     public List<Chat_info> getUnreadMessages(boolean isGroupChat, String targetId) {
-        String chatId = (isGroupChat ? "group:" : "private:") + targetId;
+        return getUnreadMessages(isGroupChat, false, targetId);
+    }
+
+    public List<Chat_info> getUnreadMessages(boolean isGroupChat, boolean isTeamChat, String targetId) {
+        String chatId = chatKey(isGroupChat, isTeamChat, targetId);
         List<Chat_info> unread = unreadMessages.get(chatId);
         return unread != null ? new ArrayList<>(unread) : new ArrayList<>();
     }
@@ -211,11 +206,17 @@ public class ClientModel {
      * @param targetId 目标ID（用户名或群组ID）
      */
     public void markMessagesAsRead(boolean isGroupChat, String targetId) {
-        String chatId = (isGroupChat ? "group:" : "private:") + targetId;
-        if (unreadMessages.containsKey(chatId) && !unreadMessages.get(chatId).isEmpty()) {
-            unreadMessages.remove(chatId);
-            // 通知观察者更新界面
-            notifyObservers(isGroupChat ? UpdateType.GROUPS : UpdateType.USERS);
+        markMessagesAsRead(isGroupChat, false, targetId);
+    }
+
+    public void markMessagesAsRead(boolean isGroupChat, boolean isTeamChat, String targetId) {
+        String chatId = chatKey(isGroupChat, isTeamChat, targetId);
+        if (unreadMessages.remove(chatId) != null) {
+            if (isTeamChat) {
+                notifyObservers(UpdateType.ORGANIZATIONS);
+            } else {
+                notifyObservers(isGroupChat ? UpdateType.GROUPS : UpdateType.USERS);
+            }
         }
     }
     
@@ -226,9 +227,18 @@ public class ClientModel {
      * @return 是否有未读消息
      */
     public boolean hasUnreadMessages(boolean isGroupChat, String targetId) {
-        String chatId = (isGroupChat ? "group:" : "private:") + targetId;
+        return hasUnreadMessages(isGroupChat, false, targetId);
+    }
+
+    public boolean hasUnreadMessages(boolean isGroupChat, boolean isTeamChat, String targetId) {
+        String chatId = chatKey(isGroupChat, isTeamChat, targetId);
         List<Chat_info> unread = unreadMessages.get(chatId);
         return unread != null && !unread.isEmpty();
+    }
+
+    private static String chatKey(boolean isGroupChat, boolean isTeamChat, String targetId) {
+        if (isTeamChat) return "team:" + targetId;
+        return (isGroupChat ? "group:" : "private:") + targetId;
     }
     
     /*
@@ -348,4 +358,4 @@ public class ClientModel {
         // 模型数据更新时调用
         void onModelUpdate(UpdateType updateType);
     }
-} 
+}

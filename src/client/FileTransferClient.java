@@ -30,10 +30,10 @@ public final class FileTransferClient {
         final MessageDigest digest;
         final TransferProgress progress;
         long offset;
-        Incoming(Transfer_info meta, Runnable cancel) throws Exception {
+        Incoming(Transfer_info meta, Runnable cancel, Socket socket) throws Exception {
             this.meta = meta; partial = Files.createTempFile("chat-receive-", ".part");
             out = Files.newOutputStream(partial); digest = MessageDigest.getInstance("SHA-256");
-            progress = new TransferProgress("接收文件",meta.fileName,cancel);
+            progress = new TransferProgress("接收文件",meta.fileName,cancel,socket);
         }
         void discard() {
             try { out.close(); Files.deleteIfExists(partial); } catch (IOException ignored) {}
@@ -66,7 +66,7 @@ public final class FileTransferClient {
         meta.stage="BEGIN"; meta.id=UUID.randomUUID().toString(); meta.fileName=file.getName(); meta.size=file.length();
         meta.from=from; meta.to=to; meta.group=group; meta.groupId=groupId; meta.description=description;
         BlockingQueue<Transfer_info> queue = new LinkedBlockingQueue<>(); replies.put(meta.id,queue);
-        TransferProgress progress = new TransferProgress("发送文件",meta.fileName,() -> cancel(meta));
+        TransferProgress progress = new TransferProgress("发送文件",meta.fileName,() -> cancel(meta),socket);
         try (InputStream input = Files.newInputStream(file.toPath())) {
             exchange(meta,queue,progress,0);
             MessageDigest digest=MessageDigest.getInstance("SHA-256");
@@ -116,7 +116,7 @@ public final class FileTransferClient {
         try {
             if ("BEGIN".equals(part.stage)) {
                 if (part.size<0 || part.size>10L*1024*1024*1024 || incoming.containsKey(part.id)) throw new IOException("文件信息非法");
-                incoming.put(part.id,new Incoming(part,() -> cancel(part)));
+                incoming.put(part.id,new Incoming(part,() -> cancel(part),socket));
                 received(part,0); return;
             }
             Incoming state=incoming.get(part.id);

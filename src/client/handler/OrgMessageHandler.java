@@ -41,6 +41,7 @@ public class OrgMessageHandler implements ClientMessageHandler {
             // type 5 代表你被踢出
             else if (orgInfo.getType() == 5) {
                 clientModel.removeOrg(orgInfo.getOrg_id()); // 从模型中清除
+                chatController.closeTeamChat(orgInfo.getOrg_id());
                 SwingUtilities.invokeLater(() -> {
                     JOptionPane.showMessageDialog(
                             null,

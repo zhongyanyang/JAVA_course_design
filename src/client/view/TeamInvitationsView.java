@@ -11,104 +11,115 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
-/**
- * 显示和处理小组邀请的窗口
- */
 public class TeamInvitationsView extends JDialog {
-
-    private ChatController controller;
-    private ClientModel model;
-    private JPanel mainPanel;
-    private List<JButton> acceptButtons = new ArrayList<>();
+    private final ChatController controller;
+    private final ClientModel model;
+    private final JPanel mainPanel = new JPanel();
+    private final List<JButton> acceptButtons = new ArrayList<>();
 
     public TeamInvitationsView(JFrame parent, ChatController controller, ClientModel model) {
-        super(parent, "待处理的小组邀请", true);
+        super(parent, "小组邀请", true);
         this.controller = controller;
         this.model = model;
 
-        setSize(500, 400);
-        setLocationRelativeTo(parent);
-        setLayout(new BorderLayout());
-
-        initComponents();
+        setContentPane(createContent());
         populateInvitations();
+        setMinimumSize(new Dimension(385, 285));
+        setSize(500, 445);
+        setLocationRelativeTo(parent);
     }
 
-    private void initComponents() {
-        mainPanel = new JPanel();
+    private JPanel createContent() {
+        JPanel root = UiTheme.panel(new BorderLayout(0, 14), UiTheme.BACKGROUND);
+        root.setBorder(BorderFactory.createEmptyBorder(16, 18, 16, 18));
+        root.add(UiTheme.label("小组邀请", 23, Font.BOLD, UiTheme.TEXT), BorderLayout.NORTH);
+
         mainPanel.setLayout(new BoxLayout(mainPanel, BoxLayout.Y_AXIS));
-
+        mainPanel.setBackground(UiTheme.SURFACE);
+        mainPanel.setBorder(BorderFactory.createEmptyBorder(10, 10, 2, 10));
         JScrollPane scrollPane = new JScrollPane(mainPanel);
-        scrollPane.setVerticalScrollBarPolicy(JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED);
         scrollPane.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+        UiTheme.styleScroll(scrollPane);
+        root.add(scrollPane, BorderLayout.CENTER);
 
-        add(scrollPane, BorderLayout.CENTER);
-
-        JPanel bottomPanel = new JPanel(new FlowLayout(FlowLayout.RIGHT));
-        JButton closeButton = new JButton("关闭");
-        closeButton.addActionListener(e -> dispose());
-        bottomPanel.add(closeButton);
-        add(bottomPanel, BorderLayout.SOUTH);
+        JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
+        actions.setOpaque(false);
+        JButton close = UiTheme.button("关闭", false);
+        close.addActionListener(event -> dispose());
+        actions.add(close);
+        root.add(actions, BorderLayout.SOUTH);
+        return root;
     }
 
     private void populateInvitations() {
-        mainPanel.removeAll();
-        acceptButtons.clear();
         List<Org_info> invitations = model.getPendingTeamInvitations();
         Map<Integer, Group_info> groups = model.getGroups();
-
         if (invitations.isEmpty()) {
-            mainPanel.add(new JLabel("没有待处理的邀请。"));
-        } else {
-            for (Org_info invitation : invitations) {
-                // 查找父级群聊的名称
-                Group_info parentGroup = groups.get(invitation.getGroup_id());
-                String parentGroupName = (parentGroup != null) ? parentGroup.get_Group_name() : "未知群聊";
-
-                mainPanel.add(createInvitationPanel(invitation, parentGroupName));
-                mainPanel.add(Box.createRigidArea(new Dimension(0, 5))); // 分隔
-            }
+            showEmptyState();
         }
-        mainPanel.revalidate();
-        mainPanel.repaint();
+        for (Org_info invitation : invitations) {
+            Group_info parent = groups.get(invitation.getGroup_id());
+            String parentName = parent == null ? "未知群聊" : parent.get_Group_name();
+            JPanel row = new JPanel(new BorderLayout());
+            row.setOpaque(false);
+            row.setBorder(BorderFactory.createEmptyBorder(0, 0, 8, 0));
+            row.add(createInvitationPanel(invitation, parentName, row));
+            row.setAlignmentX(LEFT_ALIGNMENT);
+            row.setMaximumSize(new Dimension(Integer.MAX_VALUE, row.getPreferredSize().height));
+            mainPanel.add(row);
+        }
     }
 
-    private JPanel createInvitationPanel(Org_info invitation, String parentGroupName) {
-        JPanel panel = new JPanel(new BorderLayout(10, 5));
-        panel.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(Color.GRAY),
-                BorderFactory.createEmptyBorder(10, 10, 10, 10)
-        ));
+    private JPanel createInvitationPanel(Org_info invitation, String parentName, JPanel row) {
+        JPanel panel = UiTheme.panel(new BorderLayout(10, 9), UiTheme.SURFACE_ALT);
+        panel.setBorder(UiTheme.outline(12, 12, 10, 12));
 
-        String text = String.format("<html><b>%s</b> 邀请您加入小组 <b>%s</b> (属于群聊: %s)</html>",
-                invitation.getFromUser(), invitation.getOrg_name(), parentGroupName);
-        panel.add(new JLabel(text), BorderLayout.CENTER);
+        JPanel details = new JPanel(new GridLayout(2, 1, 0, 4));
+        details.setOpaque(false);
+        JLabel title = UiTheme.label(invitation.getOrg_name(), 16, Font.BOLD, UiTheme.TEXT);
+        title.setToolTipText("小组 " + invitation.getOrg_name());
+        details.add(title);
 
-        JPanel buttonPanel = new JPanel(new FlowLayout(FlowLayout.RIGHT));
-        JButton acceptButton = new JButton("接受");
-        JButton declineButton = new JButton("拒绝");
+        String context = invitation.getFromUser() + " 邀请你加入此小组 · 所属群聊 " + parentName;
+        JLabel description = UiTheme.label(context, 13, Font.PLAIN, UiTheme.MUTED);
+        description.setToolTipText("邀请详情 " + context);
+        details.add(description);
+        panel.add(details, BorderLayout.CENTER);
 
-        acceptButtons.add(acceptButton);
+        JButton accept = UiTheme.button("接受", true);
+        JButton decline = UiTheme.button("拒绝", false);
+        acceptButtons.add(accept);
 
-        acceptButton.addActionListener(e -> {
+        accept.addActionListener(event -> {
             controller.respondToTeamInvitation(invitation.getOrg_id(), true);
             disableAllAcceptButtons();
-            acceptButton.setText("已接受");
-            acceptButton.setEnabled(false);
-            declineButton.setVisible(false);
+            accept.setText("已接受");
+            decline.setVisible(false);
         });
-
-        declineButton.addActionListener(e -> {
+        decline.addActionListener(event -> {
             controller.respondToTeamInvitation(invitation.getOrg_id(), false);
-            panel.setVisible(false); // 隐藏此邀请条目
+            acceptButtons.remove(accept);
+            mainPanel.remove(row);
+            if (mainPanel.getComponentCount() == 0) {
+                showEmptyState();
+            }
+            mainPanel.revalidate();
+            mainPanel.repaint();
         });
 
-        buttonPanel.add(acceptButton);
-        buttonPanel.add(declineButton);
-        panel.add(buttonPanel, BorderLayout.SOUTH);
-        panel.setMaximumSize(new Dimension(Integer.MAX_VALUE, panel.getPreferredSize().height));
-
+        JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        actions.setOpaque(false);
+        actions.add(decline);
+        actions.add(accept);
+        panel.add(actions, BorderLayout.SOUTH);
         return panel;
+    }
+
+    private void showEmptyState() {
+        JLabel empty = UiTheme.label("暂无待处理的小组邀请", 14, Font.PLAIN, UiTheme.MUTED);
+        empty.setAlignmentX(LEFT_ALIGNMENT);
+        empty.setBorder(BorderFactory.createEmptyBorder(8, 6, 8, 6));
+        mainPanel.add(empty);
     }
 
     private void disableAllAcceptButtons() {

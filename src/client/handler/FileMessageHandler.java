@@ -5,6 +5,7 @@ import client.controller.ChatController;
 import client.model.ClientModel;
 import client.view.TransferProgress;
 import info.*;
+import java.awt.Component;
 import java.awt.image.BufferedImage;
 import java.io.*;
 import java.nio.file.*;
@@ -55,15 +56,18 @@ public class FileMessageHandler implements ClientMessageHandler {
     }
     public static File_info getFileInfo(String id) { return FILES.get(id); }
     public static boolean downloadFile(String id) {
+        return downloadFile(null, id);
+    }
+    public static boolean downloadFile(Component parent, String id) {
         File_info file=FILES.get(id);Path source=FileTransferClient.localPath(id);
         if (file==null || source==null || !Files.isRegularFile(source)) {
-            JOptionPane.showMessageDialog(null,"文件已不可用，请重新发送");return false;
+            JOptionPane.showMessageDialog(parent,"文件已不可用，请重新发送");return false;
         }
         JFileChooser chooser=new JFileChooser();chooser.setSelectedFile(new File(file.getFileName()));
-        if (chooser.showSaveDialog(null)!=JFileChooser.APPROVE_OPTION) return false;
+        if (chooser.showSaveDialog(parent)!=JFileChooser.APPROVE_OPTION) return false;
         Path target=chooser.getSelectedFile().toPath();
         if (target.toAbsolutePath().normalize().equals(source.toAbsolutePath().normalize())) return true;
-        if (Files.exists(target) && JOptionPane.showConfirmDialog(null,"覆盖已有文件？","保存文件",JOptionPane.YES_NO_OPTION)!=JOptionPane.YES_OPTION) return false;
+        if (Files.exists(target) && JOptionPane.showConfirmDialog(parent,"覆盖已有文件？","保存文件",JOptionPane.YES_NO_OPTION)!=JOptionPane.YES_OPTION) return false;
         new SwingWorker<Void,Void>() {
             @Override protected Void doInBackground() throws Exception {
                 // Write alongside the target first, leaving existing files intact on failure.
@@ -74,8 +78,9 @@ public class FileMessageHandler implements ClientMessageHandler {
                 return null;
             }
             @Override protected void done() {
-                try {get();JOptionPane.showMessageDialog(null,"文件已保存至："+target.toAbsolutePath());}
-                catch(Exception e) {JOptionPane.showMessageDialog(null,"保存失败："+e.getMessage());}
+                if (parent != null && !parent.isDisplayable()) return;
+                try {get();JOptionPane.showMessageDialog(parent,"文件已保存至："+target.toAbsolutePath());}
+                catch(Exception e) {JOptionPane.showMessageDialog(parent,"保存失败："+e.getMessage());}
             }
         }.execute();
         return true;

@@ -1,6 +1,8 @@
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
-Get-Command javac -ErrorAction Stop | Out-Null
+if (-not (Get-Command javac -CommandType Application -ErrorAction SilentlyContinue)) {
+    throw 'javac was not found on PATH. Install JDK 17 or later and reopen your terminal.'
+}
 $out = Join-Path $root 'out'
 New-Item -ItemType Directory -Force -Path $out | Out-Null
 $sources = @(Get-ChildItem -LiteralPath (Join-Path $root 'src') -Recurse -Filter '*.java' | ForEach-Object { $_.FullName })

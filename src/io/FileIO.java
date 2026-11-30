@@ -1,8 +1,10 @@
 package io;
 
+import info.Chat_info;
 import info.Org_info;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -11,6 +13,7 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Base64;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -29,6 +32,10 @@ public class FileIO {
     private static final String SINGLE_CHAT_DIR = "chat_single_history";
     private static final DateTimeFormatter TIMESTAMP_FORMATTER =
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+    // A distinct timestamp marks the encoded format so old text stays literal.
+    private static final DateTimeFormatter ENCODED_TIMESTAMP_FORMATTER =
+            DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss");
+    private static final String CHAT_BODY_MARKER = "@chat-v2:";
     public FileIO() {
         this(DEFAULT_USERS_FILE, DEFAULT_GROUPS_FILE);
     }
@@ -263,31 +270,20 @@ public class FileIO {
      * 通用聊天记录保存方法
      * @param chatInfo 包含完整消息信息的对象
      */
-    public synchronized void saveChatMessage(info.Chat_info chatInfo) throws IOException {
-        String timestamp = LocalDateTime.now().format(TIMESTAMP_FORMATTER);
-        String record = String.join("|",
-                timestamp,
-                chatInfo.getFrom_username(),
-                chatInfo.getText()
-        );
-
-        if (chatInfo.isType()) {
-            // 群聊消息
-            Path groupFile = Paths.get(GROUP_CHAT_DIR,
-                    chatInfo.getGroup_id() + ".dat");
-            Files.write(groupFile, (record + "\n").getBytes(),
-                    StandardOpenOption.CREATE,
-                    StandardOpenOption.APPEND);
-        } else {
-            // 私聊消息
-            String[] users = {chatInfo.getFrom_username(), chatInfo.getTo_username()};
-            Arrays.sort(users); // 保证文件名一致性
-            Path privateFile = Paths.get(SINGLE_CHAT_DIR,
-                    users[0] + "_" + users[1] + ".dat");
-            Files.write(privateFile, (record + "\n").getBytes(),
-                    StandardOpenOption.CREATE,
-                    StandardOpenOption.APPEND);
+    public synchronized void saveChatMessage(Chat_info chatInfo) throws IOException {
+        String body = chatInfo.getText();
+        boolean encode = body.indexOf('\n') >= 0 || body.indexOf('\r') >= 0 || body.startsWith(CHAT_BODY_MARKER);
+        DateTimeFormatter timestampFormat = encode ? ENCODED_TIMESTAMP_FORMATTER : TIMESTAMP_FORMATTER;
+        if (encode) {
+            body = CHAT_BODY_MARKER + Base64.getEncoder().encodeToString(body.getBytes(StandardCharsets.UTF_8));
         }
+        String record = String.join("|",
+                LocalDateTime.now().format(timestampFormat),
+                chatInfo.getFrom_username(),
+                body
+        );
+        Files.writeString(chatHistoryPath(chatInfo), record + "\n", StandardCharsets.UTF_8,
+                StandardOpenOption.CREATE, StandardOpenOption.APPEND);
     }
 
     /**
@@ -295,26 +291,34 @@ public class FileIO {
      * @param chatInfo 包含查询条件的对象
      * @return 按时间排序的消息列表
      */
-    public List<String> getChatHistory(info.Chat_info chatInfo) throws IOException {
-        Path chatFile;
-
-        if (chatInfo.isType()) {
-            // 群聊记录路径
-            chatFile = Paths.get(GROUP_CHAT_DIR,
-                    chatInfo.getGroup_id() + ".dat");
-        } else {
-            // 私聊记录路径
-            String[] users = {chatInfo.getFrom_username(), chatInfo.getTo_username()};
-            Arrays.sort(users);
-            chatFile = Paths.get(SINGLE_CHAT_DIR,
-                    users[0] + "_" + users[1] + ".dat");
-        }
-
+    public List<String> getChatHistory(Chat_info chatInfo) throws IOException {
+        Path chatFile = chatHistoryPath(chatInfo);
         if (!Files.exists(chatFile)) {
             return Collections.emptyList();
         }
 
         return Files.readAllLines(chatFile);
+    }
+
+    /** Decodes a chat record body whose timestamp uses the encoded format. */
+    public static String decodeChatRecordText(String body) {
+        if (!body.startsWith(CHAT_BODY_MARKER)) return body;
+        try {
+            byte[] text = Base64.getDecoder().decode(body.substring(CHAT_BODY_MARKER.length()));
+            return new String(text, StandardCharsets.UTF_8);
+        } catch (IllegalArgumentException invalidEncoding) {
+            return body;
+        }
+    }
+
+    private Path chatHistoryPath(Chat_info chatInfo) {
+        if (chatInfo.isType()) {
+            String prefix = chatInfo.isOrg() ? "team-" : "";
+            return Paths.get(GROUP_CHAT_DIR, prefix + chatInfo.getGroup_id() + ".dat");
+        }
+        String[] users = {chatInfo.getFrom_username(), chatInfo.getTo_username()};
+        Arrays.sort(users);
+        return Paths.get(SINGLE_CHAT_DIR, users[0] + "_" + users[1] + ".dat");
     }
 
     /**
