@@ -48,7 +48,7 @@ public class ChatServer implements AutoCloseable {
         if(console) events=ServerEvents.console();
         else {
             final ServerWindow[] view=new ServerWindow[1];
-            javax.swing.SwingUtilities.invokeAndWait(() -> {view[0]=new ServerWindow();view[0].setVisible(true);});
+            javax.swing.SwingUtilities.invokeAndWait(() -> {ui.AppTheme.install();view[0]=new ServerWindow();view[0].setVisible(true);});
             view[0].setServerInfo("JAVA聊天",InetAddress.getLocalHost().getHostAddress(),port);events=view[0];
         }
         try(ChatServer server=new ChatServer(port,events)) {server.serve();}

@@ -145,7 +145,7 @@ public class ClientModel {
     }
 
     public void removeOrg(int orgId) {
-        groups.remove(orgId);
+        orgs.remove(orgId);
         notifyObservers(UpdateType.ORGANIZATIONS);
     }
     public Map<Integer, Org_info> getOrgs() {
@@ -162,7 +162,9 @@ public class ClientModel {
         // 如果消息不是当前用户发送的，则添加到未读消息列表
         if (!message.getFrom_username().equals(currentUser)) {
             String chatId;
-            if (message.isType()) {
+            if (message.isType() && message.isOrg()) {
+                chatId = "team:" + message.getGroup_id();
+            } else if (message.isType()) {
                 // 群聊消息
                 chatId = "group:" + message.getGroup_id();
             } else {
@@ -229,6 +231,29 @@ public class ClientModel {
         String chatId = (isGroupChat ? "group:" : "private:") + targetId;
         List<Chat_info> unread = unreadMessages.get(chatId);
         return unread != null && !unread.isEmpty();
+    }
+
+    public List<Chat_info> getTeamUnreadMessages(int teamId) {
+        List<Chat_info> unread = unreadMessages.get("team:" + teamId);
+        return unread != null ? new ArrayList<>(unread) : new ArrayList<>();
+    }
+
+    public void markTeamMessagesAsRead(int teamId) {
+        String chatId = "team:" + teamId;
+        if (unreadMessages.containsKey(chatId) && !unreadMessages.get(chatId).isEmpty()) {
+            unreadMessages.remove(chatId);
+            notifyObservers(UpdateType.ORGANIZATIONS);
+        }
+    }
+
+    public int getTotalUnreadCount(String prefix) {
+        int total = 0;
+        for (Map.Entry<String, List<Chat_info>> entry : unreadMessages.entrySet()) {
+            if (prefix == null || prefix.isEmpty() || entry.getKey().startsWith(prefix)) {
+                total += entry.getValue().size();
+            }
+        }
+        return total;
     }
     
     /*

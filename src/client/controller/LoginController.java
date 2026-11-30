@@ -169,6 +169,7 @@ public class LoginController {
         登录成功回调
     */
     public void onLoginSuccess() {
+        connecting.set(false);
         // 添加一个标志，防止重复处理登录成功事件
         if (loginView != null && loginView.isVisible()) {
             // 隐藏登录视图
@@ -185,6 +186,7 @@ public class LoginController {
         登录失败回调
     */
     public void onLoginFailure(String errorMessage) {
+        connecting.set(false);
         if (loginView != null) {
             loginView.showError(errorMessage);
             loginView.resetLoginForm();
@@ -195,6 +197,7 @@ public class LoginController {
         注册成功回调
     */
     public void onRegisterSuccess(String username) {
+        connecting.set(false);
         if (loginView != null) {
             loginView.resetRegisterForm();
             loginView.resetLoginForm();
@@ -208,6 +211,7 @@ public class LoginController {
         注册失败回调
     */
     public void onRegisterFailure(String errorMessage) {
+        connecting.set(false);
         if (loginView != null) {
             loginView.showError(errorMessage);
             loginView.resetRegisterForm();

@@ -55,27 +55,31 @@ public class FileMessageHandler implements ClientMessageHandler {
     }
     public static File_info getFileInfo(String id) { return FILES.get(id); }
     public static boolean downloadFile(String id) {
+        return downloadFile(id, null);
+    }
+
+    public static boolean downloadFile(String id, java.awt.Component parent) {
         File_info file=FILES.get(id);Path source=FileTransferClient.localPath(id);
         if (file==null || source==null || !Files.isRegularFile(source)) {
-            JOptionPane.showMessageDialog(null,"文件已不可用，请重新发送");return false;
+            JOptionPane.showMessageDialog(parent,"文件已不可用，请重新发送");return false;
         }
         JFileChooser chooser=new JFileChooser();chooser.setSelectedFile(new File(file.getFileName()));
-        if (chooser.showSaveDialog(null)!=JFileChooser.APPROVE_OPTION) return false;
+        if (chooser.showSaveDialog(parent)!=JFileChooser.APPROVE_OPTION) return false;
         Path target=chooser.getSelectedFile().toPath();
         if (target.toAbsolutePath().normalize().equals(source.toAbsolutePath().normalize())) return true;
-        if (Files.exists(target) && JOptionPane.showConfirmDialog(null,"覆盖已有文件？","保存文件",JOptionPane.YES_NO_OPTION)!=JOptionPane.YES_OPTION) return false;
+        if (Files.exists(target) && JOptionPane.showConfirmDialog(parent,"覆盖已有文件？","保存文件",JOptionPane.YES_NO_OPTION)!=JOptionPane.YES_OPTION) return false;
         new SwingWorker<Void,Void>() {
             @Override protected Void doInBackground() throws Exception {
                 // Write alongside the target first, leaving existing files intact on failure.
-                Path parent=target.toAbsolutePath().getParent();
-                Path staging=Files.createTempFile(parent,"chat-save-",".part");
+                Path parentDir=target.toAbsolutePath().getParent();
+                Path staging=Files.createTempFile(parentDir,"chat-save-",".part");
                 try { Files.copy(source,staging,StandardCopyOption.REPLACE_EXISTING);Files.move(staging,target,StandardCopyOption.REPLACE_EXISTING); }
                 finally { Files.deleteIfExists(staging); }
                 return null;
             }
             @Override protected void done() {
-                try {get();JOptionPane.showMessageDialog(null,"文件已保存至："+target.toAbsolutePath());}
-                catch(Exception e) {JOptionPane.showMessageDialog(null,"保存失败："+e.getMessage());}
+                try {get();JOptionPane.showMessageDialog(parent,"文件已保存至："+target.toAbsolutePath());}
+                catch(Exception e) {JOptionPane.showMessageDialog(parent,"保存失败："+e.getMessage());}
             }
         }.execute();
         return true;

@@ -1,51 +1,73 @@
 package client.view;
 
-import java.awt.*;
-import javax.swing.*;
+import java.awt.GraphicsEnvironment;
+import javax.swing.SwingUtilities;
 
-/** Functional transfer dialog; does not change existing chat layouts or styling. */
+/**
+ * 文件传输进度适配器：兼容原有接口，并将任务统一接入 TransferCenter。
+ */
 public final class TransferProgress {
-    private JDialog dialog;
-    private JProgressBar bar;
-    private JLabel label;
-    private JButton close;
+    private final boolean silent;
     private volatile boolean cancelled;
     private volatile boolean finished;
+    private TransferCenter.TransferItemPanel itemPanel;
+    private volatile String attachedFileId;
+
     public TransferProgress(String title, String name, Runnable cancel) {
-        if (GraphicsEnvironment.isHeadless() || Boolean.getBoolean("chat.test.silent")) return;
+        this.silent = GraphicsEnvironment.isHeadless() || Boolean.getBoolean("chat.test.silent");
+        if (silent) {
+            return;
+        }
         SwingUtilities.invokeLater(() -> {
-            dialog = new JDialog((Frame)null, title, false);
-            bar = new JProgressBar(0,100); bar.setStringPainted(true);
-            label = new JLabel(name);
-            close = new JButton("取消");
-            close.addActionListener(e -> {
-                if (!finished) { cancelled = true; close.setEnabled(false); Thread worker=new Thread(cancel,"cancel-transfer"); worker.setDaemon(true); worker.start(); }
-                else dialog.dispose();
+            itemPanel = TransferCenter.addItem(title, name, () -> {
+                cancelled = true;
+                if (cancel != null) {
+                    cancel.run();
+                }
             });
-            dialog.setDefaultCloseOperation(WindowConstants.DO_NOTHING_ON_CLOSE);
-            dialog.addWindowListener(new java.awt.event.WindowAdapter() {
-                @Override public void windowClosing(java.awt.event.WindowEvent e) { close.doClick(); }
-            });
-            JPanel panel = new JPanel(new BorderLayout(8,8));
-            panel.setBorder(BorderFactory.createEmptyBorder(12,12,12,12));
-            panel.add(label,BorderLayout.NORTH); panel.add(bar,BorderLayout.CENTER); panel.add(close,BorderLayout.SOUTH);
-            dialog.setContentPane(panel); dialog.setSize(420,150); dialog.setLocationRelativeTo(null); dialog.setVisible(true);
+            if (attachedFileId != null) {
+                itemPanel.attachFile(attachedFileId);
+            }
+            TransferCenter.showCenter();
         });
     }
-    public boolean isCancelled() { return cancelled; }
+
+    public boolean isCancelled() {
+        return cancelled;
+    }
+
+    public void attachFile(String fileId) {
+        attachedFileId = fileId;
+        if (silent) {
+            return;
+        }
+        SwingUtilities.invokeLater(() -> {
+            if (itemPanel != null) {
+                itemPanel.attachFile(fileId);
+            }
+        });
+    }
+
     public void update(long bytes, long size) {
+        if (silent) {
+            return;
+        }
         SwingUtilities.invokeLater(() -> {
-            if (bar == null || finished) return;
-            bar.setValue(size == 0 ? 100 : (int)Math.min(100, bytes * 100.0 / size));
-            bar.setString(bytes + " / " + size + " 字节（接收确认）");
+            if (itemPanel != null && !finished) {
+                itemPanel.updateProgress(bytes, size);
+            }
         });
     }
+
     public void finish(String result, boolean success) {
+        finished = true;
+        if (silent) {
+            return;
+        }
         SwingUtilities.invokeLater(() -> {
-            finished = true;
-            if (label == null) return;
-            label.setText(result); if (success) bar.setValue(100);
-            close.setText("关闭"); close.setEnabled(true);
+            if (itemPanel != null) {
+                itemPanel.finishTransfer(result, success);
+            }
         });
     }
 }

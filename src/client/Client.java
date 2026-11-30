@@ -106,6 +106,7 @@ public class Client implements LoginCallback {
     */
     public static void main(String[] args) {
         javax.swing.SwingUtilities.invokeLater(() -> {
+            ui.AppTheme.install();
             Client client = new Client();
             Runtime.getRuntime().addShutdownHook(new Thread(client::disconnect));
             client.start();
@@ -129,6 +130,12 @@ public class Client implements LoginCallback {
         
         // 创建联系人列表视图
         contactListView = new ContactListView(chatController, model, model.getCurrentUser());
+        java.net.Socket currentSocket = messageSender.getSocket();
+        if (currentSocket != null && currentSocket.getInetAddress() != null) {
+            contactListView.setConnectionInfo(
+                currentSocket.getInetAddress().getHostAddress() + ":" + currentSocket.getPort()
+            );
+        }
         //引用面板
         chatController.setContactListView(contactListView);
         // 注册模型观察者
@@ -173,6 +180,8 @@ public class Client implements LoginCallback {
         
         model.clear();
         client.handler.FileMessageHandler.clearSession();
+        client.view.TransferCenter.resetSession();
+        ui.MessageNotification.clearAll();
         // 显示登录界面
         loginController.showLoginView();
     }

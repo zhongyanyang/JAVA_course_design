@@ -132,7 +132,7 @@ public final class FileTransferClient {
                 if (state.offset!=state.meta.size || !hex(state.digest.digest()).equals(part.sha256)) throw new IOException("SHA-256 校验失败");
                 Path ready=state.partial.resolveSibling(state.partial.getFileName()+".ready");
                 Files.move(state.partial,ready); receivedFiles.put(part.id,ready); LOCAL.put(part.id,ready); ready.toFile().deleteOnExit();
-                incoming.remove(part.id); state.progress.finish("接收完成，SHA-256 校验通过",true);
+                incoming.remove(part.id); state.progress.attachFile(part.id); state.progress.finish("接收完成，SHA-256 校验通过",true);
                 received(part,state.offset);
                 FileMessageHandler.acceptTransferred(metadata(state.meta));
             } else throw new IOException("未知文件消息");

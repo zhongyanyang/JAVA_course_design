@@ -1,27 +1,45 @@
-// ====== FILE: src\client\view\CreateTeamDialog.java ======
-
 package client.view;
 
 import client.controller.ChatController;
 import client.model.ClientModel;
 import info.Group_info;
+import ui.AppTheme;
+import ui.RoundedPanel;
 
-import javax.swing.*;
-import java.awt.*;
+import java.awt.BorderLayout;
+import java.awt.Cursor;
+import java.awt.Dimension;
+import java.awt.FlowLayout;
+import java.awt.Font;
+import java.awt.GridBagConstraints;
+import java.awt.GridBagLayout;
+import java.awt.Insets;
 import java.awt.event.ItemEvent;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import javax.swing.BorderFactory;
+import javax.swing.DefaultListModel;
+import javax.swing.JButton;
+import javax.swing.JComboBox;
+import javax.swing.JDialog;
+import javax.swing.JFrame;
+import javax.swing.JLabel;
+import javax.swing.JList;
+import javax.swing.JOptionPane;
+import javax.swing.JPanel;
+import javax.swing.JScrollPane;
+import javax.swing.JTextField;
+import javax.swing.ListSelectionModel;
 
 /**
- * 创建小组的对话框 (最终修正版)
+ * 创建小组的对话框：使用统一主题卡片布局与现代控件样式。
  */
 public class CreateTeamDialog extends JDialog {
-    private ChatController controller;
-    private ClientModel model;
+    private final ChatController controller;
+    private final ClientModel model;
 
-    // 直接使用 Group_info 作为 JComboBox 的类型
     private JComboBox<Group_info> parentGroupComboBox;
     private JTextField teamNameField;
     private JList<String> memberList;
@@ -32,50 +50,67 @@ public class CreateTeamDialog extends JDialog {
         this.controller = controller;
         this.model = model;
 
-        setSize(400, 500);
+        setSize(420, 480);
         setLocationRelativeTo(parent);
-        setLayout(new BorderLayout(10, 10));
+        setResizable(false);
 
         initComponents();
         populateParentGroupComboBox();
     }
 
     private void initComponents() {
-        JPanel formPanel = new JPanel(new GridBagLayout());
-        formPanel.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
+        JPanel root = new JPanel(new BorderLayout(0, 12));
+        root.setBackground(AppTheme.BG);
+        root.setBorder(BorderFactory.createEmptyBorder(16, 16, 16, 16));
+
+        RoundedPanel formCard = new RoundedPanel(12, AppTheme.CARD, new GridBagLayout());
+        formCard.setBorderColor(AppTheme.BORDER);
+        formCard.setBorder(BorderFactory.createEmptyBorder(14, 16, 14, 16));
+
         GridBagConstraints gbc = new GridBagConstraints();
         gbc.fill = GridBagConstraints.HORIZONTAL;
-        gbc.insets = new Insets(5, 5, 5, 5);
+        gbc.insets = new Insets(6, 4, 6, 6);
 
-        // 1. 选择父级群聊
         gbc.gridx = 0;
         gbc.gridy = 0;
+        gbc.weightx = 0;
         gbc.anchor = GridBagConstraints.WEST;
-        formPanel.add(new JLabel("所属群聊:"), gbc);
+        JLabel groupLbl = new JLabel("所属群聊");
+        groupLbl.setFont(AppTheme.uiFont(Font.BOLD, 12.5f));
+        groupLbl.setForeground(AppTheme.TEXT_BODY);
+        formCard.add(groupLbl, gbc);
 
         gbc.gridx = 1;
         gbc.weightx = 1;
-        // JComboBox 的泛型已修改为 Group_info
         parentGroupComboBox = new JComboBox<>();
-        formPanel.add(parentGroupComboBox, gbc);
+        parentGroupComboBox.setFont(AppTheme.uiFont(Font.PLAIN, 13f));
+        parentGroupComboBox.setPreferredSize(new Dimension(0, 34));
+        formCard.add(parentGroupComboBox, gbc);
 
-        // 2. 小组名称
         gbc.gridx = 0;
         gbc.gridy = 1;
         gbc.weightx = 0;
-        formPanel.add(new JLabel("小组名称:"), gbc);
+        JLabel nameLbl = new JLabel("小组名称");
+        nameLbl.setFont(AppTheme.uiFont(Font.BOLD, 12.5f));
+        nameLbl.setForeground(AppTheme.TEXT_BODY);
+        formCard.add(nameLbl, gbc);
 
         gbc.gridx = 1;
         gbc.weightx = 1;
         teamNameField = new JTextField();
-        formPanel.add(teamNameField, gbc);
+        teamNameField.setFont(AppTheme.uiFont(Font.PLAIN, 13f));
+        teamNameField.setPreferredSize(new Dimension(0, 34));
+        AppTheme.placeholder(teamNameField, "请输入小组名称");
+        formCard.add(teamNameField, gbc);
 
-        // 3. 选择成员
         gbc.gridx = 0;
         gbc.gridy = 2;
         gbc.weightx = 0;
         gbc.anchor = GridBagConstraints.NORTHWEST;
-        formPanel.add(new JLabel("选择成员:"), gbc);
+        JLabel memberLbl = new JLabel("选择成员");
+        memberLbl.setFont(AppTheme.uiFont(Font.BOLD, 12.5f));
+        memberLbl.setForeground(AppTheme.TEXT_BODY);
+        formCard.add(memberLbl, gbc);
 
         gbc.gridx = 1;
         gbc.gridy = 2;
@@ -84,47 +119,53 @@ public class CreateTeamDialog extends JDialog {
         gbc.fill = GridBagConstraints.BOTH;
         memberListModel = new DefaultListModel<>();
         memberList = new JList<>(memberListModel);
+        memberList.setFont(AppTheme.uiFont(Font.PLAIN, 13f));
         memberList.setSelectionMode(ListSelectionModel.MULTIPLE_INTERVAL_SELECTION);
-        formPanel.add(new JScrollPane(memberList), gbc);
+        JScrollPane listScroll = new JScrollPane(memberList);
+        listScroll.setBorder(BorderFactory.createLineBorder(AppTheme.BORDER));
+        formCard.add(listScroll, gbc);
 
-        // 监听ComboBox变化，动态更新成员列表
         parentGroupComboBox.addItemListener(e -> {
             if (e.getStateChange() == ItemEvent.SELECTED) {
                 updateMemberList();
             }
         });
 
-        // 按钮面板
-        JPanel buttonPanel = new JPanel(new FlowLayout(FlowLayout.RIGHT));
-        JButton okButton = new JButton("创建");
-        JButton cancelButton = new JButton("取消");
-        buttonPanel.add(okButton);
-        buttonPanel.add(cancelButton);
+        JPanel buttonPanel = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        buttonPanel.setOpaque(false);
 
-        okButton.addActionListener(e -> createTeam());
+        JButton cancelButton = new JButton("取消");
+        AppTheme.secondary(cancelButton);
+        cancelButton.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         cancelButton.addActionListener(e -> dispose());
 
-        add(formPanel, BorderLayout.CENTER);
-        add(buttonPanel, BorderLayout.SOUTH);
+        JButton okButton = new JButton("创建小组");
+        AppTheme.primary(okButton);
+        okButton.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        okButton.addActionListener(e -> createTeam());
+
+        buttonPanel.add(cancelButton);
+        buttonPanel.add(okButton);
+
+        root.add(formCard, BorderLayout.CENTER);
+        root.add(buttonPanel, BorderLayout.SOUTH);
+        setContentPane(root);
     }
 
     private void populateParentGroupComboBox() {
-        // 清空并直接添加 Group_info 对象
         parentGroupComboBox.removeAllItems();
         Map<Integer, Group_info> groups = model.getGroups();
         for (Group_info groupInfo : groups.values()) {
             parentGroupComboBox.addItem(groupInfo);
         }
-        // 初始时更新一次成员列表
         updateMemberList();
     }
 
     private void updateMemberList() {
         memberListModel.clear();
-        // 直接从 ComboBox 获取 Group_info 对象，不再需要强制转换
         Group_info selectedGroup = (Group_info) parentGroupComboBox.getSelectedItem();
         if (selectedGroup != null) {
-            ArrayList<String> members = selectedGroup.getMembers();
+            ArrayList<String> members = new ArrayList<>(selectedGroup.getMembers());
             Collections.sort(members);
             for (String member : members) {
                 memberListModel.addElement(member);
@@ -133,7 +174,6 @@ public class CreateTeamDialog extends JDialog {
     }
 
     private void createTeam() {
-        // 直接获取 Group_info 对象
         Group_info selectedGroup = (Group_info) parentGroupComboBox.getSelectedItem();
         if (selectedGroup == null) {
             JOptionPane.showMessageDialog(this, "请选择一个所属群聊。", "错误", JOptionPane.ERROR_MESSAGE);
@@ -152,9 +192,7 @@ public class CreateTeamDialog extends JDialog {
             return;
         }
 
-        // 确保创建者在成员列表中
         if (!selectedMembers.contains(model.getCurrentUser())) {
-            // JList 的 getSelectedValuesList 返回的是不可修改的 List，需要包装一下
             List<String> mutableMembers = new ArrayList<>(selectedMembers);
             mutableMembers.add(model.getCurrentUser());
             selectedMembers = mutableMembers;

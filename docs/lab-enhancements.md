@@ -36,6 +36,7 @@ CANCEL/ERROR 终止整个任务；群传输中任一参与者取消或中途断�
 FileMessageHandler 保留 getFileInfo、getImage、downloadFile；原聊天文本中的图片/下载标识仍可用。
 不要把传输循环、图片解码或文件复制移到 Swing EDT。
 TransferProgress 可后续按团队风格重新设计，现阶段仅实现必要功能。
+（UI 升级补充：`TransferProgress` 已适配接入统一队列窗口 `TransferCenter` 并新增 `attachFile(String)`；`FileMessageHandler` 新增带父窗口参数的 `downloadFile(String, Component)`；`ChatController` 新增 `sendImageFile(boolean, String, File)` 与 `openPrivateChat(String)`。）
 
 ## 手动验收（建议四个客户端）
 

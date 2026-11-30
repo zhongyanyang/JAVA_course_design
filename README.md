@@ -19,7 +19,16 @@
 
 ## 快速运行（Windows）
 
-安装 **JDK 17 或更高版本**，确认 java、javac 在 PATH 中，无第三方 Java 库依赖。
+安装 **JDK 17 或更高版本**，确认 java、javac 在 PATH 中。
+
+## 界面与依赖
+
+- 界面外观库：**FlatLaf 3.8**（Apache-2.0 协议），JAR 包位于 `lib/flatlaf-3.8.jar`。`build.ps1`、`run-server.ps1`、`run-client.ps1` 和 `test.ps1` 会自动将 `lib/*.jar` 加入 classpath；IDEA 工程配置 `CHAT.iml` 已同步配置该依赖。
+- 主要界面优化：
+  - **统一传输中心**（`TransferCenter`）：队列化展示所有文件/图片发送与接收任务的进度条、速率、剩余时间及 SHA-256 校验状态，接收完成后支持一键「保存」。
+  - **气泡消息与富媒体卡片**（`ChatView`）：支持自适应宽度聊天气泡、内联图片缩略图与高清原图查看器（`ImageViewer`）、文件保存卡片、多行输入（`Enter` 发送、`Shift+Enter` 换行）、私聊在线状态与群成员侧栏。
+  - **联系人与建群优化**（`ContactListView`）：支持联系人/群聊实时搜索过滤、勾选式选人建群（强制至少选 2 名在线成员）、常驻底部「传输 / 设置 / 退出登录」操作栏。
+  - **服务端监控台**（`ServerWindow`）：响应式分栏布局，展示局域网可用 IPv4 与一键复制、在线人数与列表、分级彩色通信日志。
 在本仓库目录的 PowerShell 中运行：
 
 ~~~powershell

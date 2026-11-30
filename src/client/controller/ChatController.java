@@ -176,21 +176,69 @@ public class ChatController {
         }
     }
     
+    private void notifyError(String message) {
+        if (contactListView != null) {
+            contactListView.showError(message);
+            return;
+        }
+        for (ChatView chatView : chatViews.values()) {
+            chatView.showError(message);
+            return;
+        }
+    }
+
+    public void openPrivateChat(String username) {
+        if (contactListView != null && username != null && !username.equals(getCurrentUsername())) {
+            contactListView.openPrivateChat(username);
+        }
+    }
+
+    public boolean sendImageFile(boolean isGroupChat, String targetId, File imageFile) {
+        if (imageFile == null || !imageFile.isFile()) {
+            notifyError("所选图片不存在或无效");
+            return false;
+        }
+        String fileName = imageFile.getName().toLowerCase();
+        if (!fileName.endsWith(".jpg") && !fileName.endsWith(".jpeg") &&
+            !fileName.endsWith(".png") && !fileName.endsWith(".gif") &&
+            !fileName.endsWith(".bmp")) {
+            notifyError("请选择有效的图片文件 (jpg, jpeg, png, gif, bmp)");
+            return false;
+        }
+        if (isGroupChat) {
+            try {
+                int groupIdInt = Integer.parseInt(targetId);
+                boolean success = messageSender.sendGroupImage(
+                    model.getCurrentUsername(), groupIdInt, imageFile, null);
+                if (!success) {
+                    notifyError("发送图片失败，请检查网络连接");
+                }
+                return success;
+            } catch (NumberFormatException e) {
+                notifyError("群组ID格式错误");
+                return false;
+            }
+        } else {
+            boolean success = messageSender.sendPrivateImage(
+                model.getCurrentUsername(), targetId, imageFile, null);
+            if (!success) {
+                notifyError("发送图片失败，请检查网络连接");
+            }
+            return success;
+        }
+    }
+
     /*
         创建新群组
     */
     public void createGroup(String groupName, List<String> members) {
         // 输入验证
         if (groupName == null || groupName.trim().isEmpty()) {
-            for (ChatView chatView : chatViews.values()) {
-                chatView.showError("群组名称不能为空");
-            }
+            notifyError("群组名称不能为空");
             return;
         }
         if (members == null || members.isEmpty()) {
-            for (ChatView chatView : chatViews.values()) {
-                chatView.showError("群组成员不能为空");
-            }
+            notifyError("群组成员不能为空");
             return;
         }
         
@@ -203,9 +251,7 @@ public class ChatController {
         boolean success = messageSender.sendCreateGroupRequest(groupName, members);
         
         if (!success) {
-            for (ChatView chatView : chatViews.values()) {
-                chatView.showError("创建群组失败");
-            }
+            notifyError("创建群组失败");
         }
     }
     
@@ -218,33 +264,23 @@ public class ChatController {
         
         // 检查消息是否发送失败
         if (isFromCurrentUser && !chatInfo.getTransfer_status()) {
-            // 消息发送失败，显示提示框
             String targetUser = chatInfo.getTo_username();
-            // 获取对应的聊天窗口
             String key = getChatViewKey(false, targetUser);
             ChatView chatView = chatViews.get(key);
-            
             if (chatView != null) {
-                chatView.showError("用户 " + targetUser + " 当前不在线，消息发送失败");
+                chatView.showSystemNotice("消息未送达：" + targetUser + " 当前不在线");
             } else {
-                // 如果没有找到对应的聊天窗口，可以考虑在所有打开的窗口中显示错误
-                for (ChatView view : chatViews.values()) {
-                    view.showError("用户 " + targetUser + " 当前不在线，消息发送失败");
-                    break; // 只在一个窗口显示即可
-                }
+                notifyError("用户 " + targetUser + " 当前不在线，消息发送失败");
             }
-            // 不将失败的消息添加到模型中
             return;
         }
         
         if (!isFromCurrentUser) {
-            // 只有当消息不是由当前用户发送的时候才添加到模型并保存到文件
             model.addMessage(chatInfo);
             saveMessageToFile(chatInfo);
         } else if (chatInfo.getTransfer_status()) {
-            // 如果是当前用户发送的消息且发送成功，只添加到模型，不重复保存到文件
-            // 因为服务器会将消息转发回来，此时会再次触发onNewMessage
             model.addMessage(chatInfo);
+            saveMessageToFile(chatInfo);
             System.out.println("消息发送成功，添加到模型");
         } else {
             System.out.println("跳过添加当前用户的消息，避免重复显示");
@@ -272,7 +308,9 @@ public class ChatController {
     public void onGroupCreated(Group_info groupInfo) {
         for (ChatView chatView : chatViews.values()) {
             chatView.updateGroupList();
-            chatView.showMessage("群组 \"" + groupInfo.get_Group_name() + "\" 创建成功");
+        }
+        if (contactListView != null && groupInfo != null) {
+            contactListView.notifyInfo("群组「" + groupInfo.get_Group_name() + "」创建成功");
         }
     }
     
@@ -282,7 +320,9 @@ public class ChatController {
     public void onGroupUpdated(Group_info groupInfo) {
         for (ChatView chatView : chatViews.values()) {
             chatView.updateGroupList();
-            chatView.showMessage("群组 \"" + groupInfo.get_Group_name() + "\" 已更新");
+        }
+        if (contactListView != null && groupInfo != null) {
+            contactListView.notifyInfo("群组「" + groupInfo.get_Group_name() + "」已更新");
         }
     }
     
@@ -448,9 +488,7 @@ public class ChatController {
     public boolean sendPrivateFile(String fromUser, String toUser, File file, String description) {
         // 输入验证
         if (file == null || !file.exists() || !file.isFile()) {
-            for (ChatView chatView : chatViews.values()) {
-                chatView.showError("文件不存在或无效");
-            }
+            notifyError("文件不存在或无效");
             return false;
         }
         
@@ -458,9 +496,7 @@ public class ChatController {
         boolean success = messageSender.sendPrivateFile(fromUser, toUser, file, description);
         
         if (!success) {
-            for (ChatView chatView : chatViews.values()) {
-                chatView.showError("发送文件失败，请检查网络连接");
-            }
+            notifyError("发送文件失败，请检查网络连接");
         }
         
         return success;
@@ -477,9 +513,7 @@ public class ChatController {
     public boolean sendGroupFile(String fromUser, int groupId, File file, String description) {
         // 输入验证
         if (file == null || !file.exists() || !file.isFile()) {
-            for (ChatView chatView : chatViews.values()) {
-                chatView.showError("文件不存在或无效");
-            }
+            notifyError("文件不存在或无效");
             return false;
         }
         
@@ -487,9 +521,7 @@ public class ChatController {
         boolean success = messageSender.sendGroupFile(fromUser, groupId, file, description);
         
         if (!success) {
-            for (ChatView chatView : chatViews.values()) {
-                chatView.showError("发送群文件失败，请检查网络连接");
-            }
+            notifyError("发送群文件失败，请检查网络连接");
         }
         
         return success;

@@ -1,190 +1,459 @@
 package client.view;
 
-import java.awt.*;
-import java.awt.event.*;
-import java.util.*;
-import java.util.List;
-import javax.swing.*;
-import javax.swing.border.*;
-import javax.swing.event.*;
-
 import client.controller.ChatController;
 import client.model.ClientModel;
 import client.model.ClientModel.ModelObserver;
 import client.model.ClientModel.UpdateType;
+import client.view.chat.MessageContent;
+import com.formdev.flatlaf.FlatClientProperties;
 import info.Chat_info;
 import info.Group_info;
 import info.Org_info;
+import ui.AppTheme;
+import ui.Avatar;
+import ui.MessageNotification;
+import ui.PillLabel;
+import ui.RoundedPanel;
+import ui.Toast;
+
+import java.awt.BorderLayout;
+import java.awt.CardLayout;
+import java.awt.Color;
+import java.awt.Component;
+import java.awt.Cursor;
+import java.awt.Desktop;
+import java.awt.Dimension;
+import java.awt.FlowLayout;
+import java.awt.Font;
+import java.awt.GridBagConstraints;
+import java.awt.GridBagLayout;
+import java.awt.Insets;
+import java.awt.event.ActionEvent;
+import java.awt.event.KeyEvent;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
+import java.awt.event.WindowAdapter;
+import java.awt.event.WindowEvent;
+import java.io.File;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import javax.swing.AbstractAction;
+import javax.swing.BorderFactory;
+import javax.swing.BoxLayout;
+import javax.swing.DefaultListCellRenderer;
+import javax.swing.DefaultListModel;
+import javax.swing.JButton;
+import javax.swing.JCheckBox;
+import javax.swing.JComponent;
+import javax.swing.JDialog;
+import javax.swing.JFrame;
+import javax.swing.JLabel;
+import javax.swing.JList;
+import javax.swing.JMenuItem;
+import javax.swing.JOptionPane;
+import javax.swing.JPanel;
+import javax.swing.JPopupMenu;
+import javax.swing.JScrollPane;
+import javax.swing.JTabbedPane;
+import javax.swing.JTextField;
+import javax.swing.KeyStroke;
+import javax.swing.ListSelectionModel;
+import javax.swing.SwingConstants;
+import javax.swing.SwingUtilities;
+import javax.swing.SwingWorker;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
 
 /**
- * 联系人列表视图 - 类似QQ的主界面
- * 显示在线用户列表和群组列表，点击可打开聊天窗口
+ * 联系人主窗口：支持搜索过滤、未读徽章、选人群聊创建、统一传输入口与账号退出。
  */
 public class ContactListView extends JFrame implements ModelObserver {
     private static final long serialVersionUID = 1L;
 
-    // 控制器引用
-    private ChatController controller;
-    private ClientModel model;
+    private final ChatController controller;
+    private final ClientModel model;
+    private final String currentUsername;
 
-    // 界面组件
     private JTabbedPane tabbedPane;
+    private JTextField searchField;
+
     private JList<String> userList;
     private DefaultListModel<String> userListModel;
+    private CardLayout userCards;
+    private JPanel userCardContainer;
+    private JLabel userEmptyLabel;
+
     private JList<GroupItem> groupList;
     private DefaultListModel<GroupItem> groupListModel;
-    private JLabel statusLabel;
-    private JLabel currentUserLabel;
-    
-    // 打开的聊天窗口映射
-    private Map<String, ChatView> privateChatWindows = new HashMap<>();
-    private Map<Integer, ChatView> groupChatWindows = new HashMap<>();
-    private Map<Integer, ChatView> teamChatWindows = new HashMap<>();
-    // 当前用户名
-    private String currentUsername;
+    private CardLayout groupCards;
+    private JPanel groupCardContainer;
+    private JLabel groupEmptyLabel;
 
-    private JList<TeamItem> teamList; // 新增：小组列表
-    private DefaultListModel<TeamItem> teamListModel; // 新增：小组列表模型
-    private JButton viewInvitationsButton; // 新增：查看邀请按钮
-    /**
-     * 构造函数
-     */
+    private JList<TeamItem> teamList;
+    private DefaultListModel<TeamItem> teamListModel;
+    private JButton viewInvitationsButton;
+
+    private JLabel currentUserLabel;
+    private JLabel connectionInfoLabel;
+    private PillLabel onlineCountBadge;
+    private JLabel statusLabel;
+    private String connectionHostPort = "";
+
+    private final Map<String, ChatView> privateChatWindows = new HashMap<>();
+    private final Map<Integer, ChatView> groupChatWindows = new HashMap<>();
+    private final Map<Integer, ChatView> teamChatWindows = new HashMap<>();
+
     public ContactListView(ChatController controller, ClientModel model, String username) {
         this.controller = controller;
         this.model = model;
         this.currentUsername = username;
 
-        // 设置窗口属性
         setTitle("聊天室 - 联系人");
-        setSize(280, 600);
+        setSize(360, 680);
+        setMinimumSize(new Dimension(320, 520));
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
         setLocationRelativeTo(null);
 
-        try {
-            // 设置界面风格
-            UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());
-        } catch (Exception e) {
-            e.printStackTrace();
-        }
-
-        // 初始化界面
         initComponents();
 
-        // 添加窗口关闭事件处理
         addWindowListener(new WindowAdapter() {
             @Override
             public void windowClosing(WindowEvent e) {
-                // 关闭所有聊天窗口
                 closeAllChatWindows();
-                // 执行登出操作
                 controller.logout();
             }
         });
     }
 
-    /**
-     * 初始化界面组件
-     */
+    private void onEdt(Runnable action) {
+        if (SwingUtilities.isEventDispatchThread()) {
+            action.run();
+        } else {
+            SwingUtilities.invokeLater(action);
+        }
+    }
+
     private void initComponents() {
-        // 创建主面板
-        JPanel mainPanel = new JPanel(new BorderLayout(5, 5));
-        mainPanel.setBorder(new EmptyBorder(5, 5, 5, 5));
+        JPanel mainPanel = new JPanel(new BorderLayout(0, 8));
+        mainPanel.setBackground(AppTheme.BG);
+        mainPanel.setBorder(BorderFactory.createEmptyBorder(10, 10, 8, 10));
 
-        // 创建顶部面板
-        JPanel topPanel = createTopPanel();
-        
-        // 创建选项卡面板
-        tabbedPane = new JTabbedPane();
-        tabbedPane.setTabPlacement(JTabbedPane.TOP);
+        JPanel topSection = new JPanel(new BorderLayout(0, 8));
+        topSection.setOpaque(false);
+        topSection.add(createTopPanel(), BorderLayout.NORTH);
+        topSection.add(createSearchBar(), BorderLayout.SOUTH);
 
-        // 创建在线用户面板
-        JPanel userPanel = createUserListPanel();
-        tabbedPane.addTab("联系人", new ImageIcon(), userPanel);
+        tabbedPane = new JTabbedPane(JTabbedPane.TOP);
+        tabbedPane.setFont(AppTheme.uiFont(Font.BOLD, 12.5f));
+        tabbedPane.putClientProperty(FlatClientProperties.TABBED_PANE_TAB_TYPE,
+            FlatClientProperties.TABBED_PANE_TAB_TYPE_CARD);
+        tabbedPane.putClientProperty(FlatClientProperties.TABBED_PANE_TAB_INSETS, new Insets(6, 10, 6, 10));
 
-        // 创建群组面板
-        JPanel groupPanel = createGroupListPanel();
-        tabbedPane.addTab("群聊", new ImageIcon(), groupPanel);
+        tabbedPane.addTab("联系人 (0)", createUserListPanel());
+        tabbedPane.addTab("群聊 (0)", createGroupListPanel());
+        tabbedPane.addTab("小组 (0)", createTeamListPanel());
 
-        // 新增：创建小组面板
-        JPanel teamPanel = createTeamListPanel();
-        tabbedPane.addTab("小组", null, teamPanel);
+        JPanel southContainer = new JPanel(new BorderLayout(0, 4));
+        southContainer.setOpaque(false);
+        southContainer.add(createBottomPanel(), BorderLayout.CENTER);
 
-        // 创建底部工具栏
-        JPanel bottomPanel = createBottomPanel();
-
-
-        // 创建状态栏
         statusLabel = new JLabel("在线");
-        statusLabel.setBorder(BorderFactory.createEmptyBorder(3, 5, 3, 5));
+        statusLabel.setFont(AppTheme.uiFont(Font.PLAIN, 11.5f));
+        statusLabel.setForeground(AppTheme.TEXT_MUTED);
+        statusLabel.setBorder(BorderFactory.createEmptyBorder(2, 4, 2, 4));
+        southContainer.add(statusLabel, BorderLayout.SOUTH);
 
-        // 组装主面板
-        mainPanel.add(topPanel, BorderLayout.NORTH);
+        mainPanel.add(topSection, BorderLayout.NORTH);
         mainPanel.add(tabbedPane, BorderLayout.CENTER);
-        mainPanel.add(bottomPanel, BorderLayout.SOUTH);
-        mainPanel.add(statusLabel, BorderLayout.PAGE_END);
+        mainPanel.add(southContainer, BorderLayout.SOUTH);
 
-        // 添加到窗口
         setContentPane(mainPanel);
     }
 
-    /**
-     * 创建顶部面板
-     */
     private JPanel createTopPanel() {
-        JPanel panel = new JPanel(new BorderLayout());
-        panel.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createMatteBorder(0, 0, 1, 0, Color.LIGHT_GRAY),
-                BorderFactory.createEmptyBorder(5, 5, 5, 5)));
-        
-        // 用户头像和名称
-        JPanel userInfoPanel = new JPanel(new BorderLayout(5, 0));
-        
-        // 模拟头像
-        JPanel avatarPanel = new JPanel() {
-            @Override
-            protected void paintComponent(Graphics g) {
-                super.paintComponent(g);
-                g.setColor(new Color(230, 230, 230));
-                g.fillOval(0, 0, getWidth(), getHeight());
-                g.setColor(Color.GRAY);
-                g.drawOval(0, 0, getWidth() - 1, getHeight() - 1);
-            }
-        };
-        avatarPanel.setPreferredSize(new Dimension(40, 40));
-        
-        // 用户名称和状态
-        JPanel namePanel = new JPanel(new GridLayout(2, 1));
+        RoundedPanel card = new RoundedPanel(12, AppTheme.CARD, new BorderLayout(10, 0));
+        card.setBorderColor(AppTheme.BORDER);
+        card.setBorder(BorderFactory.createEmptyBorder(10, 12, 10, 12));
+
+        Avatar avatar = new Avatar(currentUsername, 44);
+        avatar.setOnline(true);
+
+        JPanel infoPanel = new JPanel(new BorderLayout(0, 2));
+        infoPanel.setOpaque(false);
+
         currentUserLabel = new JLabel(currentUsername);
-        currentUserLabel.setFont(new Font("宋体", Font.BOLD, 14));
-        JLabel statusText = new JLabel("在线");
-        statusText.setFont(new Font("宋体", Font.PLAIN, 12));
-        statusText.setForeground(new Color(0, 128, 0));
-        
-        namePanel.add(currentUserLabel);
-        namePanel.add(statusText);
-        
-        userInfoPanel.add(avatarPanel, BorderLayout.WEST);
-        userInfoPanel.add(namePanel, BorderLayout.CENTER);
-        
-        panel.add(userInfoPanel, BorderLayout.CENTER);
-        
+        currentUserLabel.setFont(AppTheme.uiFont(Font.BOLD, 15f));
+        currentUserLabel.setForeground(AppTheme.TEXT);
+
+        connectionInfoLabel = new JLabel("\u25cf 在线");
+        connectionInfoLabel.setFont(AppTheme.uiFont(Font.PLAIN, 12f));
+        connectionInfoLabel.setForeground(AppTheme.SUCCESS);
+
+        infoPanel.add(currentUserLabel, BorderLayout.NORTH);
+        infoPanel.add(connectionInfoLabel, BorderLayout.SOUTH);
+
+        onlineCountBadge = new PillLabel("在线 0 人", AppTheme.SUCCESS_SOFT, new Color(0x06, 0x5F, 0x46));
+        JPanel badgeWrap = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 8));
+        badgeWrap.setOpaque(false);
+        badgeWrap.add(onlineCountBadge);
+
+        card.add(avatar, BorderLayout.WEST);
+        card.add(infoPanel, BorderLayout.CENTER);
+        card.add(badgeWrap, BorderLayout.EAST);
+        return card;
+    }
+
+    private JPanel createSearchBar() {
+        JPanel panel = new JPanel(new BorderLayout());
+        panel.setOpaque(false);
+
+        searchField = new JTextField();
+        searchField.setFont(AppTheme.uiFont(Font.PLAIN, 13f));
+        searchField.setPreferredSize(new Dimension(0, 34));
+        AppTheme.placeholder(searchField, "搜索联系人 / 群聊");
+        searchField.putClientProperty(FlatClientProperties.TEXT_FIELD_SHOW_CLEAR_BUTTON, Boolean.TRUE);
+        if (AppTheme.isFlatLafActive()) {
+            try {
+                searchField.putClientProperty(FlatClientProperties.TEXT_FIELD_LEADING_ICON,
+                    new com.formdev.flatlaf.icons.FlatSearchIcon());
+            } catch (Throwable ignored) {
+            }
+        }
+        searchField.getDocument().addDocumentListener(new DocumentListener() {
+            @Override
+            public void insertUpdate(DocumentEvent e) { applyFilter(); }
+            @Override
+            public void removeUpdate(DocumentEvent e) { applyFilter(); }
+            @Override
+            public void changedUpdate(DocumentEvent e) { applyFilter(); }
+        });
+
+        panel.add(searchField, BorderLayout.CENTER);
         return panel;
     }
-    /**
-     * 创建小组列表面板 (新增方法)
-     */
+
+    private void applyFilter() {
+        updateUserList();
+        updateGroupList();
+    }
+
+    private String searchKeyword() {
+        if (searchField == null) {
+            return "";
+        }
+        return searchField.getText().trim().toLowerCase(Locale.ROOT);
+    }
+
+    private JPanel createUserListPanel() {
+        RoundedPanel panel = new RoundedPanel(12, AppTheme.CARD, new BorderLayout());
+        panel.setBorderColor(AppTheme.BORDER);
+        panel.setBorder(BorderFactory.createEmptyBorder(4, 4, 4, 4));
+
+        userListModel = new DefaultListModel<>();
+        userList = new JList<>(userListModel);
+        userList.setCellRenderer(new ContactListCellRenderer());
+        userList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        userList.setFixedCellHeight(56);
+        userList.setBackground(AppTheme.CARD);
+
+        userList.addMouseListener(new MouseAdapter() {
+            @Override
+            public void mouseClicked(MouseEvent e) {
+                if (SwingUtilities.isLeftMouseButton(e) && e.getClickCount() == 2) {
+                    openSelectedUser();
+                }
+            }
+            @Override
+            public void mousePressed(MouseEvent e) { maybeShowUserPopup(e); }
+            @Override
+            public void mouseReleased(MouseEvent e) { maybeShowUserPopup(e); }
+        });
+        userList.getInputMap(JComponent.WHEN_FOCUSED).put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), "openPrivate");
+        userList.getActionMap().put("openPrivate", new AbstractAction() {
+            @Override
+            public void actionPerformed(ActionEvent e) { openSelectedUser(); }
+        });
+
+        JScrollPane scrollPane = new JScrollPane(userList);
+        scrollPane.setBorder(BorderFactory.createEmptyBorder());
+        scrollPane.getVerticalScrollBar().setUnitIncrement(16);
+
+        userEmptyLabel = new JLabel("暂无其他在线用户", SwingConstants.CENTER);
+        userEmptyLabel.setFont(AppTheme.uiFont(Font.PLAIN, 13f));
+        userEmptyLabel.setForeground(AppTheme.TEXT_MUTED);
+
+        userCards = new CardLayout();
+        userCardContainer = new JPanel(userCards);
+        userCardContainer.setOpaque(false);
+        userCardContainer.add(scrollPane, "list");
+        userCardContainer.add(userEmptyLabel, "empty");
+
+        panel.add(userCardContainer, BorderLayout.CENTER);
+        return panel;
+    }
+
+    private void openSelectedUser() {
+        String selectedUser = userList.getSelectedValue();
+        if (selectedUser != null && !selectedUser.equals(currentUsername)) {
+            openPrivateChat(selectedUser);
+        }
+    }
+
+    private void maybeShowUserPopup(MouseEvent e) {
+        if (!e.isPopupTrigger()) {
+            return;
+        }
+        int idx = userList.locationToIndex(e.getPoint());
+        if (idx < 0) {
+            return;
+        }
+        userList.setSelectedIndex(idx);
+        String user = userList.getSelectedValue();
+        if (user == null || user.equals(currentUsername)) {
+            return;
+        }
+        JPopupMenu menu = new JPopupMenu();
+        JMenuItem chatItem = new JMenuItem("发起私聊");
+        chatItem.setFont(AppTheme.uiFont(Font.PLAIN, 13f));
+        chatItem.addActionListener(ev -> openPrivateChat(user));
+        menu.add(chatItem);
+        menu.show(userList, e.getX(), e.getY());
+    }
+
+    private JPanel createGroupListPanel() {
+        RoundedPanel panel = new RoundedPanel(12, AppTheme.CARD, new BorderLayout(0, 6));
+        panel.setBorderColor(AppTheme.BORDER);
+        panel.setBorder(BorderFactory.createEmptyBorder(8, 8, 6, 8));
+
+        JButton createGroupButton = new JButton("＋ 发起群聊");
+        AppTheme.primary(createGroupButton);
+        createGroupButton.setPreferredSize(new Dimension(0, 34));
+        createGroupButton.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        createGroupButton.addActionListener(e -> showCreateGroupDialog());
+
+        groupListModel = new DefaultListModel<>();
+        groupList = new JList<>(groupListModel);
+        groupList.setCellRenderer(new GroupListCellRenderer());
+        groupList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        groupList.setFixedCellHeight(56);
+        groupList.setBackground(AppTheme.CARD);
+
+        groupList.addMouseListener(new MouseAdapter() {
+            @Override
+            public void mouseClicked(MouseEvent e) {
+                if (SwingUtilities.isLeftMouseButton(e) && e.getClickCount() == 2) {
+                    openSelectedGroup();
+                }
+            }
+            @Override
+            public void mousePressed(MouseEvent e) { maybeShowGroupPopup(e); }
+            @Override
+            public void mouseReleased(MouseEvent e) { maybeShowGroupPopup(e); }
+        });
+        groupList.getInputMap(JComponent.WHEN_FOCUSED).put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), "openGroup");
+        groupList.getActionMap().put("openGroup", new AbstractAction() {
+            @Override
+            public void actionPerformed(ActionEvent e) { openSelectedGroup(); }
+        });
+
+        JScrollPane scrollPane = new JScrollPane(groupList);
+        scrollPane.setBorder(BorderFactory.createEmptyBorder());
+        scrollPane.getVerticalScrollBar().setUnitIncrement(16);
+
+        groupEmptyLabel = new JLabel("暂无群聊，点击上方按钮创建", SwingConstants.CENTER);
+        groupEmptyLabel.setFont(AppTheme.uiFont(Font.PLAIN, 13f));
+        groupEmptyLabel.setForeground(AppTheme.TEXT_MUTED);
+
+        groupCards = new CardLayout();
+        groupCardContainer = new JPanel(groupCards);
+        groupCardContainer.setOpaque(false);
+        groupCardContainer.add(scrollPane, "list");
+        groupCardContainer.add(groupEmptyLabel, "empty");
+
+        panel.add(createGroupButton, BorderLayout.NORTH);
+        panel.add(groupCardContainer, BorderLayout.CENTER);
+        return panel;
+    }
+
+    private void openSelectedGroup() {
+        GroupItem selectedGroup = groupList.getSelectedValue();
+        if (selectedGroup != null) {
+            openGroupChat(selectedGroup);
+        }
+    }
+
+    private void maybeShowGroupPopup(MouseEvent e) {
+        if (!e.isPopupTrigger()) {
+            return;
+        }
+        int idx = groupList.locationToIndex(e.getPoint());
+        if (idx < 0) {
+            return;
+        }
+        groupList.setSelectedIndex(idx);
+        GroupItem group = groupList.getSelectedValue();
+        if (group == null) {
+            return;
+        }
+        JPopupMenu menu = new JPopupMenu();
+        JMenuItem openItem = new JMenuItem("打开群聊");
+        openItem.setFont(AppTheme.uiFont(Font.PLAIN, 13f));
+        openItem.addActionListener(ev -> openGroupChat(group));
+        JMenuItem membersItem = new JMenuItem("查看成员");
+        membersItem.setFont(AppTheme.uiFont(Font.PLAIN, 13f));
+        membersItem.addActionListener(ev -> openGroupChat(group));
+        menu.add(openItem);
+        menu.add(membersItem);
+        menu.show(groupList, e.getX(), e.getY());
+    }
+
     private JPanel createTeamListPanel() {
-        JPanel panel = new JPanel(new BorderLayout());
+        RoundedPanel panel = new RoundedPanel(12, AppTheme.CARD, new BorderLayout(0, 6));
+        panel.setBorderColor(AppTheme.BORDER);
+        panel.setBorder(BorderFactory.createEmptyBorder(8, 8, 6, 8));
+
+        JPanel header = new JPanel(new BorderLayout(0, 6));
+        header.setOpaque(false);
+
+        JPanel buttonPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+        buttonPanel.setOpaque(false);
+
+        JButton createTeamButton = new JButton("创建小组");
+        AppTheme.secondary(createTeamButton);
+        createTeamButton.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        createTeamButton.addActionListener(e -> controller.showCreateTeamDialog());
+
+        viewInvitationsButton = new JButton("查看邀请");
+        AppTheme.secondary(viewInvitationsButton);
+        viewInvitationsButton.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        viewInvitationsButton.addActionListener(e -> controller.showTeamInvitationsView());
+
+        buttonPanel.add(createTeamButton);
+        buttonPanel.add(viewInvitationsButton);
+
+        JLabel hintLabel = new JLabel("扩展功能：小组内仅支持文字消息");
+        hintLabel.setFont(AppTheme.uiFont(Font.PLAIN, 11.5f));
+        hintLabel.setForeground(AppTheme.TEXT_MUTED);
+        hintLabel.setBorder(BorderFactory.createEmptyBorder(0, 2, 0, 2));
+
+        header.add(buttonPanel, BorderLayout.NORTH);
+        header.add(hintLabel, BorderLayout.SOUTH);
 
         teamListModel = new DefaultListModel<>();
         teamList = new JList<>(teamListModel);
         teamList.setCellRenderer(new TeamListCellRenderer());
         teamList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        // 这里可以为小组列表添加双击事件等
+        teamList.setFixedCellHeight(56);
+        teamList.setBackground(AppTheme.CARD);
         teamList.addMouseListener(new MouseAdapter() {
             @Override
             public void mouseClicked(MouseEvent e) {
-                if (e.getClickCount() == 2) {
+                if (SwingUtilities.isLeftMouseButton(e) && e.getClickCount() == 2) {
                     TeamItem selectedTeam = teamList.getSelectedValue();
                     if (selectedTeam != null) {
                         openTeamChat(selectedTeam);
@@ -192,57 +461,545 @@ public class ContactListView extends JFrame implements ModelObserver {
                 }
             }
         });
+        teamList.getInputMap(JComponent.WHEN_FOCUSED).put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), "openTeam");
+        teamList.getActionMap().put("openTeam", new AbstractAction() {
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                TeamItem selectedTeam = teamList.getSelectedValue();
+                if (selectedTeam != null) {
+                    openTeamChat(selectedTeam);
+                }
+            }
+        });
+
         JScrollPane scrollPane = new JScrollPane(teamList);
         scrollPane.setBorder(BorderFactory.createEmptyBorder());
+        scrollPane.getVerticalScrollBar().setUnitIncrement(16);
 
-        // 创建按钮面板
-        JPanel buttonPanel = new JPanel(new FlowLayout(FlowLayout.LEFT));
-        JButton createTeamButton = new JButton("创建小组");
-        createTeamButton.addActionListener(e -> controller.showCreateTeamDialog());
-
-        viewInvitationsButton = new JButton("查看邀请");
-        viewInvitationsButton.addActionListener(e -> controller.showTeamInvitationsView());
-
-        buttonPanel.add(createTeamButton);
-        buttonPanel.add(viewInvitationsButton);
-
-        panel.add(buttonPanel, BorderLayout.NORTH);
+        panel.add(header, BorderLayout.NORTH);
         panel.add(scrollPane, BorderLayout.CENTER);
-
         return panel;
     }
 
-    /**
-     * 打开小组聊天窗口 (新增方法)
-     * @param team 要打开聊天的目标小组
-     */
+    private JPanel createBottomPanel() {
+        RoundedPanel panel = new RoundedPanel(12, AppTheme.CARD, new BorderLayout(6, 0));
+        panel.setBorderColor(AppTheme.BORDER);
+        panel.setBorder(BorderFactory.createEmptyBorder(6, 8, 6, 8));
+
+        JPanel leftActions = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
+        leftActions.setOpaque(false);
+
+        JButton transferButton = new JButton("传输");
+        AppTheme.ghost(transferButton);
+        transferButton.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        transferButton.addActionListener(e -> TransferCenter.showCenter());
+
+        JButton settingsButton = new JButton("设置");
+        AppTheme.ghost(settingsButton);
+        settingsButton.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        settingsButton.addActionListener(e -> showSettingsDialog());
+
+        leftActions.add(transferButton);
+        leftActions.add(settingsButton);
+
+        JButton logoutButton = new JButton("退出登录");
+        AppTheme.danger(logoutButton);
+        logoutButton.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        logoutButton.addActionListener(e -> {
+            closeAllChatWindows();
+            controller.logout();
+        });
+
+        panel.add(leftActions, BorderLayout.WEST);
+        panel.add(logoutButton, BorderLayout.EAST);
+        return panel;
+    }
+
+    private void showSettingsDialog() {
+        JDialog dialog = new JDialog(this, "设置与环境信息", true);
+        dialog.setSize(430, 380);
+        dialog.setLocationRelativeTo(this);
+        dialog.setResizable(false);
+
+        JPanel root = new JPanel(new BorderLayout(0, 12));
+        root.setBackground(AppTheme.BG);
+        root.setBorder(BorderFactory.createEmptyBorder(16, 16, 16, 16));
+
+        JPanel cards = new JPanel();
+        cards.setLayout(new BoxLayout(cards, BoxLayout.Y_AXIS));
+        cards.setOpaque(false);
+
+        RoundedPanel infoCard = new RoundedPanel(12, AppTheme.CARD, new GridBagLayout());
+        infoCard.setBorderColor(AppTheme.BORDER);
+        infoCard.setBorder(BorderFactory.createEmptyBorder(14, 16, 14, 16));
+
+        GridBagConstraints gbc = new GridBagConstraints();
+        gbc.anchor = GridBagConstraints.WEST;
+        gbc.insets = new Insets(5, 4, 5, 10);
+        gbc.gridy = 0;
+
+        addSettingRow(infoCard, gbc, 0, "当前账号", currentUsername);
+        addSettingRow(infoCard, gbc, 1, "连接服务端",
+            connectionHostPort.isEmpty() ? "已连接" : connectionHostPort);
+        addSettingRow(infoCard, gbc, 2, "当前在线人数", model.getOnlineUsers().size() + " 人");
+        addSettingRow(infoCard, gbc, 3, "本地数据目录", System.getProperty("user.dir"));
+
+        RoundedPanel notifyCard = new RoundedPanel(12, AppTheme.CARD, new BorderLayout(0, 6));
+        notifyCard.setBorderColor(AppTheme.BORDER);
+        notifyCard.setBorder(BorderFactory.createEmptyBorder(12, 16, 12, 16));
+
+        JLabel notifyTitle = new JLabel("消息提醒设置");
+        notifyTitle.setFont(AppTheme.uiFont(Font.BOLD, 13f));
+        notifyTitle.setForeground(AppTheme.TEXT);
+
+        JPanel checksPanel = new JPanel();
+        checksPanel.setLayout(new BoxLayout(checksPanel, BoxLayout.Y_AXIS));
+        checksPanel.setOpaque(false);
+
+        JCheckBox soundCheck = new JCheckBox("收到新消息时播放提示音", MessageNotification.isSoundEnabled());
+        soundCheck.setFont(AppTheme.uiFont(Font.PLAIN, 13f));
+        soundCheck.setForeground(AppTheme.TEXT_BODY);
+        soundCheck.setOpaque(false);
+        soundCheck.addActionListener(e -> MessageNotification.setSoundEnabled(soundCheck.isSelected()));
+
+        JCheckBox popupCheck = new JCheckBox("收到新消息时弹出右下角提醒", MessageNotification.isPopupEnabled());
+        popupCheck.setFont(AppTheme.uiFont(Font.PLAIN, 13f));
+        popupCheck.setForeground(AppTheme.TEXT_BODY);
+        popupCheck.setOpaque(false);
+        popupCheck.addActionListener(e -> MessageNotification.setPopupEnabled(popupCheck.isSelected()));
+
+        checksPanel.add(soundCheck);
+        checksPanel.add(popupCheck);
+
+        notifyCard.add(notifyTitle, BorderLayout.NORTH);
+        notifyCard.add(checksPanel, BorderLayout.CENTER);
+
+        cards.add(infoCard);
+        cards.add(javax.swing.Box.createVerticalStrut(10));
+        cards.add(notifyCard);
+
+        JPanel btnRow = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        btnRow.setOpaque(false);
+
+        JButton openDirBtn = new JButton("打开数据目录");
+        AppTheme.secondary(openDirBtn);
+        openDirBtn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        openDirBtn.addActionListener(e -> openDataDirectory(dialog));
+
+        JButton closeBtn = new JButton("关闭");
+        AppTheme.primary(closeBtn);
+        closeBtn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        closeBtn.addActionListener(e -> dialog.dispose());
+
+        btnRow.add(openDirBtn);
+        btnRow.add(closeBtn);
+
+        root.add(cards, BorderLayout.CENTER);
+        root.add(btnRow, BorderLayout.SOUTH);
+        dialog.setContentPane(root);
+        dialog.setVisible(true);
+    }
+
+    private void addSettingRow(JPanel panel, GridBagConstraints gbc, int row, String label, String value) {
+        gbc.gridy = row;
+        gbc.gridx = 0;
+        gbc.weightx = 0;
+        gbc.fill = GridBagConstraints.NONE;
+        JLabel k = new JLabel(label + ":");
+        k.setFont(AppTheme.uiFont(Font.BOLD, 12.5f));
+        k.setForeground(AppTheme.TEXT_MUTED);
+        panel.add(k, gbc);
+
+        gbc.gridx = 1;
+        gbc.weightx = 1.0;
+        gbc.fill = GridBagConstraints.HORIZONTAL;
+        JLabel v = new JLabel(value);
+        v.setFont(AppTheme.uiFont(Font.PLAIN, 12.5f));
+        v.setForeground(AppTheme.TEXT);
+        v.setToolTipText(value);
+        panel.add(v, gbc);
+    }
+
+    private void openDataDirectory(JDialog parent) {
+        File dir = new File(System.getProperty("user.dir"));
+        new SwingWorker<Void, Void>() {
+            @Override
+            protected Void doInBackground() throws Exception {
+                if (!Desktop.isDesktopSupported()) {
+                    throw new UnsupportedOperationException("当前环境不支持打开目录");
+                }
+                Desktop.getDesktop().open(dir);
+                return null;
+            }
+            @Override
+            protected void done() {
+                try {
+                    get();
+                } catch (Exception ex) {
+                    Toast.show(parent, "无法打开目录：" + ex.getMessage(), Toast.Kind.ERROR);
+                }
+            }
+        }.execute();
+    }
+
+    private void showCreateGroupDialog() {
+        JDialog dialog = new JDialog(this, "发起群聊", true);
+        dialog.setSize(380, 460);
+        dialog.setLocationRelativeTo(this);
+        dialog.setResizable(false);
+
+        JPanel root = new JPanel(new BorderLayout(0, 12));
+        root.setBackground(AppTheme.BG);
+        root.setBorder(BorderFactory.createEmptyBorder(16, 16, 16, 16));
+
+        // 群名输入卡
+        JPanel nameSection = new JPanel(new BorderLayout(0, 6));
+        nameSection.setOpaque(false);
+        JLabel nameLbl = new JLabel("群聊名称");
+        nameLbl.setFont(AppTheme.uiFont(Font.BOLD, 12.5f));
+        nameLbl.setForeground(AppTheme.TEXT_BODY);
+
+        JTextField groupNameField = new JTextField();
+        groupNameField.setFont(AppTheme.uiFont(Font.PLAIN, 13f));
+        groupNameField.setPreferredSize(new Dimension(0, 36));
+        AppTheme.placeholder(groupNameField, "请输入群聊名称，例如：计网实验组");
+        nameSection.add(nameLbl, BorderLayout.NORTH);
+        nameSection.add(groupNameField, BorderLayout.SOUTH);
+
+        // 成员勾选卡
+        RoundedPanel membersCard = new RoundedPanel(12, AppTheme.CARD, new BorderLayout(0, 6));
+        membersCard.setBorderColor(AppTheme.BORDER);
+        membersCard.setBorder(BorderFactory.createEmptyBorder(10, 12, 10, 12));
+
+        JPanel membersHeader = new JPanel(new BorderLayout());
+        membersHeader.setOpaque(false);
+        JLabel membersTitle = new JLabel("选择在线群成员");
+        membersTitle.setFont(AppTheme.uiFont(Font.BOLD, 12.5f));
+        membersTitle.setForeground(AppTheme.TEXT_BODY);
+
+        JPanel quickBtns = new JPanel(new FlowLayout(FlowLayout.RIGHT, 4, 0));
+        quickBtns.setOpaque(false);
+        JButton selectAllBtn = new JButton("全选");
+        JButton clearAllBtn = new JButton("清空");
+        AppTheme.ghost(selectAllBtn);
+        AppTheme.ghost(clearAllBtn);
+        selectAllBtn.setFont(AppTheme.uiFont(Font.PLAIN, 12f));
+        clearAllBtn.setFont(AppTheme.uiFont(Font.PLAIN, 12f));
+        quickBtns.add(selectAllBtn);
+        quickBtns.add(clearAllBtn);
+        membersHeader.add(membersTitle, BorderLayout.WEST);
+        membersHeader.add(quickBtns, BorderLayout.EAST);
+
+        JPanel checkListPanel = new JPanel();
+        checkListPanel.setLayout(new BoxLayout(checkListPanel, BoxLayout.Y_AXIS));
+        checkListPanel.setBackground(AppTheme.CARD);
+
+        List<String> onlineOthers = new ArrayList<>();
+        for (String user : model.getOnlineUsers()) {
+            if (!user.equals(currentUsername)) {
+                onlineOthers.add(user);
+            }
+        }
+        onlineOthers.sort(String.CASE_INSENSITIVE_ORDER);
+
+        List<JCheckBox> checkBoxes = new ArrayList<>();
+        if (onlineOthers.isEmpty()) {
+            JLabel noneLabel = new JLabel("当前没有其他在线用户");
+            noneLabel.setFont(AppTheme.uiFont(Font.PLAIN, 12.5f));
+            noneLabel.setForeground(AppTheme.TEXT_MUTED);
+            noneLabel.setBorder(BorderFactory.createEmptyBorder(24, 8, 24, 8));
+            checkListPanel.add(noneLabel);
+            selectAllBtn.setEnabled(false);
+            clearAllBtn.setEnabled(false);
+        } else {
+            for (String user : onlineOthers) {
+                JCheckBox cb = new JCheckBox(user + " (在线)");
+                cb.setActionCommand(user);
+                cb.setFont(AppTheme.uiFont(Font.PLAIN, 13f));
+                cb.setForeground(AppTheme.TEXT);
+                cb.setOpaque(false);
+                cb.setBorder(BorderFactory.createEmptyBorder(6, 4, 6, 4));
+                checkBoxes.add(cb);
+                checkListPanel.add(cb);
+            }
+        }
+
+        JScrollPane scrollPane = new JScrollPane(checkListPanel);
+        scrollPane.setBorder(BorderFactory.createEmptyBorder());
+        scrollPane.getVerticalScrollBar().setUnitIncrement(16);
+
+        JLabel countLabel = new JLabel("已选 0 人 · 至少选择 2 名在线成员");
+        countLabel.setFont(AppTheme.uiFont(Font.PLAIN, 12f));
+        countLabel.setForeground(AppTheme.DANGER);
+
+        membersCard.add(membersHeader, BorderLayout.NORTH);
+        membersCard.add(scrollPane, BorderLayout.CENTER);
+        membersCard.add(countLabel, BorderLayout.SOUTH);
+
+        // 底部按钮
+        JPanel buttonPanel = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        buttonPanel.setOpaque(false);
+        JButton cancelButton = new JButton("取消");
+        AppTheme.secondary(cancelButton);
+        JButton createButton = new JButton("创建群聊");
+        AppTheme.primary(createButton);
+        createButton.setEnabled(false);
+
+        Runnable refreshValidation = () -> {
+            int selected = 0;
+            for (JCheckBox cb : checkBoxes) {
+                if (cb.isSelected()) {
+                    selected++;
+                }
+            }
+            boolean nameOk = !groupNameField.getText().trim().isEmpty();
+            boolean countOk = selected >= 2;
+            countLabel.setText("已选 " + selected + " 人 · 至少选择 2 名在线成员");
+            countLabel.setForeground(countOk ? AppTheme.SUCCESS : AppTheme.DANGER);
+            createButton.setEnabled(nameOk && countOk);
+        };
+
+        for (JCheckBox cb : checkBoxes) {
+            cb.addActionListener(e -> refreshValidation.run());
+        }
+        groupNameField.getDocument().addDocumentListener(new DocumentListener() {
+            @Override public void insertUpdate(DocumentEvent e) { refreshValidation.run(); }
+            @Override public void removeUpdate(DocumentEvent e) { refreshValidation.run(); }
+            @Override public void changedUpdate(DocumentEvent e) { refreshValidation.run(); }
+        });
+
+        selectAllBtn.addActionListener(e -> {
+            for (JCheckBox cb : checkBoxes) {
+                cb.setSelected(true);
+            }
+            refreshValidation.run();
+        });
+        clearAllBtn.addActionListener(e -> {
+            for (JCheckBox cb : checkBoxes) {
+                cb.setSelected(false);
+            }
+            refreshValidation.run();
+        });
+
+        cancelButton.addActionListener(e -> dialog.dispose());
+        createButton.addActionListener(e -> {
+            String groupName = groupNameField.getText().trim();
+            ArrayList<String> members = new ArrayList<>();
+            for (JCheckBox cb : checkBoxes) {
+                if (cb.isSelected()) {
+                    members.add(cb.getActionCommand());
+                }
+            }
+            if (groupName.isEmpty() || members.size() < 2) {
+                return;
+            }
+            if (!members.contains(currentUsername)) {
+                members.add(currentUsername);
+            }
+            controller.createGroup(groupName, members);
+            dialog.dispose();
+            Toast.show(this, "已提交建群请求", Toast.Kind.INFO);
+        });
+
+        buttonPanel.add(cancelButton);
+        buttonPanel.add(createButton);
+
+        root.add(nameSection, BorderLayout.NORTH);
+        root.add(membersCard, BorderLayout.CENTER);
+        root.add(buttonPanel, BorderLayout.SOUTH);
+
+        dialog.setContentPane(root);
+        dialog.setVisible(true);
+    }
+
+    public void setConnectionInfo(String hostPort) {
+        onEdt(() -> {
+            this.connectionHostPort = hostPort == null ? "" : hostPort;
+            if (connectionInfoLabel != null) {
+                connectionInfoLabel.setText(
+                    this.connectionHostPort.isEmpty() ? "\u25cf 在线" : "\u25cf 在线 · " + this.connectionHostPort
+                );
+            }
+        });
+    }
+
+    public void notifyInfo(String text) {
+        onEdt(() -> {
+            updateStatus(text);
+            Toast.show(this, text, Toast.Kind.SUCCESS);
+        });
+    }
+
+    public void openPrivateChat(String username) {
+        if (privateChatWindows.containsKey(username)) {
+            ChatView chatView = privateChatWindows.get(username);
+            chatView.setVisible(true);
+            chatView.toFront();
+            chatView.requestFocus();
+            model.markMessagesAsRead(false, username);
+        } else {
+            ChatView chatView = new ChatView(controller, model, false, username, username, false);
+            chatView.addWindowListener(new WindowAdapter() {
+                @Override
+                public void windowClosed(WindowEvent e) {
+                    privateChatWindows.remove(username);
+                }
+            });
+            privateChatWindows.put(username, chatView);
+            chatView.setVisible(true);
+            model.markMessagesAsRead(false, username);
+        }
+    }
+
+    public void openGroupChat(GroupItem group) {
+        int groupId = group.getId();
+        if (groupChatWindows.containsKey(groupId)) {
+            ChatView chatView = groupChatWindows.get(groupId);
+            chatView.setVisible(true);
+            chatView.toFront();
+            chatView.requestFocus();
+            model.markMessagesAsRead(true, String.valueOf(groupId));
+        } else {
+            ChatView chatView = new ChatView(controller, model, true, String.valueOf(groupId), group.getName(), false);
+            chatView.addWindowListener(new WindowAdapter() {
+                @Override
+                public void windowClosed(WindowEvent e) {
+                    groupChatWindows.remove(groupId);
+                }
+            });
+            groupChatWindows.put(groupId, chatView);
+            chatView.setVisible(true);
+            model.markMessagesAsRead(true, String.valueOf(groupId));
+        }
+    }
+
     public void openTeamChat(TeamItem team) {
         int teamId = team.getId();
         if (teamChatWindows.containsKey(teamId)) {
-            // 如果窗口已存在，则激活它
             ChatView chatView = teamChatWindows.get(teamId);
             chatView.setVisible(true);
             chatView.toFront();
             chatView.requestFocus();
+            model.markTeamMessagesAsRead(teamId);
         } else {
-            // 创建新的聊天窗口
-            // 注意：我们复用 ChatView，并将小组聊天视为一种特殊的"群聊" (isGroupChat = true)
-            ChatView chatView = new ChatView(controller, model, true, String.valueOf(teamId), team.getName(),true);
+            ChatView chatView = new ChatView(controller, model, true, String.valueOf(teamId), team.getName(), true);
             chatView.addWindowListener(new WindowAdapter() {
                 @Override
-                public void windowClosing(WindowEvent e) {
+                public void windowClosed(WindowEvent e) {
                     teamChatWindows.remove(teamId);
                 }
             });
             teamChatWindows.put(teamId, chatView);
             chatView.setVisible(true);
+            model.markTeamMessagesAsRead(teamId);
         }
     }
-    /**
-     * 更新小组列表 (新增方法)
-     */
+
+    public void closeAllChatWindows() {
+        for (ChatView chatView : new ArrayList<>(privateChatWindows.values())) {
+            chatView.dispose();
+        }
+        privateChatWindows.clear();
+
+        for (ChatView chatView : new ArrayList<>(groupChatWindows.values())) {
+            chatView.dispose();
+        }
+        groupChatWindows.clear();
+
+        for (ChatView chatView : new ArrayList<>(teamChatWindows.values())) {
+            chatView.dispose();
+        }
+        teamChatWindows.clear();
+    }
+
+    public void updateUserList() {
+        onEdt(() -> {
+            String previousSelected = userList.getSelectedValue();
+            String keyword = searchKeyword();
+
+            ArrayList<String> online = model.getOnlineUsers();
+            if (online == null) {
+                online = new ArrayList<>();
+            }
+
+            if (onlineCountBadge != null) {
+                onlineCountBadge.setText("在线 " + online.size() + " 人");
+            }
+
+            List<String> sorted = new ArrayList<>(online);
+            sorted.sort((a, b) -> {
+                if (a.equals(currentUsername)) return -1;
+                if (b.equals(currentUsername)) return 1;
+                return a.compareToIgnoreCase(b);
+            });
+
+            userListModel.clear();
+            for (String user : sorted) {
+                if (keyword.isEmpty() || user.toLowerCase(Locale.ROOT).contains(keyword)) {
+                    userListModel.addElement(user);
+                }
+            }
+
+            if (userListModel.isEmpty()) {
+                userEmptyLabel.setText(keyword.isEmpty() ? "暂无在线用户" : "没有匹配的联系人");
+                userCards.show(userCardContainer, "empty");
+            } else {
+                userCards.show(userCardContainer, "list");
+                if (previousSelected != null) {
+                    int idx = userListModel.indexOf(previousSelected);
+                    if (idx >= 0) {
+                        userList.setSelectedIndex(idx);
+                    }
+                }
+            }
+            refreshUnreadIndicators();
+        });
+    }
+
+    public void updateGroupList() {
+        onEdt(() -> {
+            GroupItem previousSelected = groupList.getSelectedValue();
+            Integer previousId = previousSelected == null ? null : previousSelected.getId();
+            String keyword = searchKeyword();
+
+            Map<Integer, Group_info> groups = model.getGroups();
+
+            groupListModel.clear();
+            if (groups != null) {
+                List<Group_info> list = new ArrayList<>(groups.values());
+                list.sort(Comparator.comparing(g -> g.get_Group_name() == null ? "" : g.get_Group_name(),
+                    String.CASE_INSENSITIVE_ORDER));
+                for (Group_info group : list) {
+                    String name = group.get_Group_name() == null ? "" : group.get_Group_name();
+                    if (keyword.isEmpty() || name.toLowerCase(Locale.ROOT).contains(keyword)) {
+                        groupListModel.addElement(new GroupItem(group));
+                    }
+                }
+            }
+
+            if (groupListModel.isEmpty()) {
+                groupEmptyLabel.setText(keyword.isEmpty() ? "暂无群聊，点击上方按钮创建" : "没有匹配的群聊");
+                groupCards.show(groupCardContainer, "empty");
+            } else {
+                groupCards.show(groupCardContainer, "list");
+                if (previousId != null) {
+                    for (int i = 0; i < groupListModel.size(); i++) {
+                        if (groupListModel.get(i).getId() == previousId) {
+                            groupList.setSelectedIndex(i);
+                            break;
+                        }
+                    }
+                }
+            }
+            refreshUnreadIndicators();
+        });
+    }
+
     public void updateTeamList() {
-        SwingUtilities.invokeLater(() -> {
+        onEdt(() -> {
+            TeamItem previousSelected = teamList.getSelectedValue();
+            Integer previousId = previousSelected == null ? null : previousSelected.getId();
+
             teamListModel.clear();
             Map<Integer, Org_info> teams = model.getOrgs();
             if (teams != null) {
@@ -250,387 +1007,127 @@ public class ContactListView extends JFrame implements ModelObserver {
                     teamListModel.addElement(new TeamItem(team));
                 }
             }
+            if (previousId != null) {
+                for (int i = 0; i < teamListModel.size(); i++) {
+                    if (teamListModel.get(i).getId() == previousId) {
+                        teamList.setSelectedIndex(i);
+                        break;
+                    }
+                }
+            }
+            refreshUnreadIndicators();
         });
     }
-    /**
-     * 更新邀请按钮的状态 (新增方法)
-     */
+
+    private void refreshUnreadIndicators() {
+        int onlineCount = model.getOnlineUsers() == null ? 0 : model.getOnlineUsers().size();
+        int groupCount = model.getGroups() == null ? 0 : model.getGroups().size();
+        int teamCount = model.getOrgs() == null ? 0 : model.getOrgs().size();
+
+        int pUnread = model.getTotalUnreadCount("private:");
+        int gUnread = model.getTotalUnreadCount("group:");
+        int tUnread = model.getTotalUnreadCount("team:");
+
+        if (tabbedPane != null) {
+            tabbedPane.setTitleAt(0, pUnread > 0 ? "联系人 (" + onlineCount + ") [" + pUnread + "]" : "联系人 (" + onlineCount + ")");
+            tabbedPane.setForegroundAt(0, pUnread > 0 ? AppTheme.DANGER : null);
+
+            tabbedPane.setTitleAt(1, gUnread > 0 ? "群聊 (" + groupCount + ") [" + gUnread + "]" : "群聊 (" + groupCount + ")");
+            tabbedPane.setForegroundAt(1, gUnread > 0 ? AppTheme.DANGER : null);
+
+            tabbedPane.setTitleAt(2, tUnread > 0 ? "小组 (" + teamCount + ") [" + tUnread + "]" : "小组 (" + teamCount + ")");
+            tabbedPane.setForegroundAt(2, tUnread > 0 ? AppTheme.DANGER : null);
+        }
+
+        int total = pUnread + gUnread + tUnread;
+        setTitle(total > 0 ? "[" + total + "条未读] 聊天室 - 联系人" : "聊天室 - 联系人");
+    }
+
+    private void handleIncomingMessageNotification(Chat_info msg) {
+        if (msg == null || msg.getFrom_username() == null || msg.getFrom_username().equals(currentUsername)) {
+            return;
+        }
+        ChatView existing = null;
+        if (msg.isType() && msg.isOrg()) {
+            existing = teamChatWindows.get(msg.getGroup_id());
+        } else if (msg.isType()) {
+            existing = groupChatWindows.get(msg.getGroup_id());
+        } else {
+            existing = privateChatWindows.get(msg.getFrom_username());
+        }
+        if (existing != null && existing.isDisplayable() && existing.isVisible() && existing.isActive()) {
+            return;
+        }
+
+        String summary = buildMessageSummary(msg.getText());
+        String sender = msg.getFrom_username();
+
+        if (msg.isType() && msg.isOrg()) {
+            Org_info org = model.getOrgs().get(msg.getGroup_id());
+            String title = org != null ? org.getOrg_name() : ("小组 " + msg.getGroup_id());
+            String preview = sender + ": " + summary;
+            updateStatus("新消息 · " + title + ": " + preview);
+            MessageNotification.show(title, preview, "小组", title, () -> {
+                if (org != null) {
+                    openTeamChat(new TeamItem(org));
+                }
+            });
+        } else if (msg.isType()) {
+            Group_info group = model.getGroups().get(msg.getGroup_id());
+            String title = group != null ? group.get_Group_name() : ("群聊 " + msg.getGroup_id());
+            String preview = sender + ": " + summary;
+            updateStatus("新消息 · " + title + ": " + preview);
+            MessageNotification.show(title, preview, "群聊", title, () -> {
+                if (group != null) {
+                    openGroupChat(new GroupItem(group));
+                }
+            });
+        } else {
+            updateStatus("新消息 · " + sender + ": " + summary);
+            MessageNotification.show(sender, summary, "私聊", sender, () -> openPrivateChat(sender));
+        }
+    }
+
+    private String buildMessageSummary(String rawText) {
+        MessageContent parsed = MessageContent.parse(rawText);
+        if (parsed.kind == MessageContent.Kind.IMAGE) {
+            return "[图片] " + (parsed.fileName == null ? "图片" : parsed.fileName);
+        }
+        if (parsed.kind == MessageContent.Kind.FILE) {
+            return "[文件] " + (parsed.fileName == null ? "文件" : parsed.fileName);
+        }
+        String singleLine = (parsed.text == null ? "" : parsed.text).replaceAll("\\R+", " ").trim();
+        if (singleLine.length() > 28) {
+            return singleLine.substring(0, 27) + "…";
+        }
+        return singleLine;
+    }
+
     private void updateInvitationStatus() {
-        SwingUtilities.invokeLater(() -> {
+        onEdt(() -> {
             List<Org_info> invitations = model.getPendingTeamInvitations();
             if (invitations != null && !invitations.isEmpty()) {
                 viewInvitationsButton.setText("查看邀请 (" + invitations.size() + ")");
-                viewInvitationsButton.setForeground(Color.RED);
+                viewInvitationsButton.setForeground(AppTheme.DANGER);
             } else {
                 viewInvitationsButton.setText("查看邀请");
-                viewInvitationsButton.setForeground(null);
-            }
-        });
-    }
-    /**
-     * 创建用户列表面板
-     */
-    private JPanel createUserListPanel() {
-        JPanel panel = new JPanel(new BorderLayout());
-        
-        // 创建搜索框
-        JPanel searchPanel = new JPanel(new BorderLayout());
-        JTextField searchField = new JTextField();
-        searchField.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(Color.LIGHT_GRAY),
-                BorderFactory.createEmptyBorder(5, 5, 5, 5)));
-        searchField.setPreferredSize(new Dimension(0, 30));
-        searchPanel.add(searchField, BorderLayout.CENTER);
-        searchPanel.setBorder(BorderFactory.createEmptyBorder(5, 5, 5, 5));
-        
-        // 创建用户列表
-        userListModel = new DefaultListModel<>();
-        userList = new JList<>(userListModel);
-        userList.setCellRenderer(new ContactListCellRenderer());
-        userList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        userList.setFixedCellHeight(50); // 设置固定高度
-        
-        // 添加双击事件
-        userList.addMouseListener(new MouseAdapter() {
-            @Override
-            public void mouseClicked(MouseEvent e) {
-                if (e.getClickCount() == 2) {
-                    String selectedUser = userList.getSelectedValue();
-                    if (selectedUser != null && !selectedUser.equals(currentUsername)) {
-                        openPrivateChat(selectedUser);
-                    }
-                }
-            }
-        });
-        
-        JScrollPane scrollPane = new JScrollPane(userList);
-        scrollPane.setBorder(BorderFactory.createEmptyBorder());
-        
-        panel.add(searchPanel, BorderLayout.NORTH);
-        panel.add(scrollPane, BorderLayout.CENTER);
-        
-        return panel;
-    }
-
-    /**
-     * 创建群组列表面板
-     */
-    private JPanel createGroupListPanel() {
-        JPanel panel = new JPanel(new BorderLayout());
-        
-        // 创建群组列表
-        groupListModel = new DefaultListModel<>();
-        groupList = new JList<>(groupListModel);
-        groupList.setCellRenderer(new GroupListCellRenderer());
-        groupList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        
-        // 添加双击事件
-        groupList.addMouseListener(new MouseAdapter() {
-            @Override
-            public void mouseClicked(MouseEvent e) {
-                if (e.getClickCount() == 2) {
-                    GroupItem selectedGroup = groupList.getSelectedValue();
-                    if (selectedGroup != null) {
-                        openGroupChat(selectedGroup);
-                    }
-                }
-            }
-        });
-        
-        JScrollPane scrollPane = new JScrollPane(groupList);
-        scrollPane.setBorder(BorderFactory.createEmptyBorder());
-        
-        // 创建按钮面板
-        JPanel buttonPanel = new JPanel(new FlowLayout(FlowLayout.LEFT));
-        JButton createGroupButton = new JButton("创建群组");
-        createGroupButton.addActionListener(e -> showCreateGroupDialog());
-        buttonPanel.add(createGroupButton);
-        
-        panel.add(buttonPanel, BorderLayout.NORTH);
-        panel.add(scrollPane, BorderLayout.CENTER);
-        
-        return panel;
-    }
-
-    /**
-     * 创建底部工具栏
-     */
-    private JPanel createBottomPanel() {
-        JPanel panel = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 5));
-        panel.setBorder(BorderFactory.createMatteBorder(1, 0, 0, 0, Color.LIGHT_GRAY));
-        
-        JButton settingsButton = new JButton("设置");
-        JButton logoutButton = new JButton("退出");
-        
-        logoutButton.addActionListener(e -> {
-            closeAllChatWindows();
-            controller.logout();
-        });
-        
-        panel.add(settingsButton);
-        panel.add(logoutButton);
-        
-        return panel;
-    }
-
-    /**
-     * 显示创建群组对话框
-     */
-    private void showCreateGroupDialog() {
-        JPanel panel = new JPanel(new GridBagLayout());
-        GridBagConstraints gbc = new GridBagConstraints();
-        gbc.fill = GridBagConstraints.HORIZONTAL;
-        gbc.insets = new Insets(5, 5, 5, 5);
-        
-        // 群组名称
-        gbc.gridx = 0;
-        gbc.gridy = 0;
-        panel.add(new JLabel("群组名称:"), gbc);
-        
-        gbc.gridx = 1;
-        gbc.gridy = 0;
-        JTextField groupNameField = new JTextField(15);
-        panel.add(groupNameField, gbc);
-        
-        // 群组成员标签
-        gbc.gridx = 0;
-        gbc.gridy = 1;
-        gbc.gridwidth = 2;
-        panel.add(new JLabel("选择群组成员:"), gbc);
-        
-        // 创建成员选择列表
-        gbc.gridx = 0;
-        gbc.gridy = 2;
-        gbc.gridwidth = 2;
-        gbc.fill = GridBagConstraints.BOTH;
-        gbc.weightx = 1.0;
-        gbc.weighty = 1.0;
-        
-        // 获取所有用户列表（排除当前用户）
-        ArrayList<String> allUsers = model.getOnlineUsers();
-        DefaultListModel<String> membersListModel = new DefaultListModel<>();
-        
-        for (String user : allUsers) {
-            if (!user.equals(currentUsername)) { // 排除当前用户
-                membersListModel.addElement(user);
-            }
-        }
-        
-        JList<String> membersList = new JList<>(membersListModel);
-        membersList.setSelectionMode(ListSelectionModel.MULTIPLE_INTERVAL_SELECTION); // 允许多选
-        membersList.setCellRenderer(new DefaultListCellRenderer() {
-            @Override
-            public Component getListCellRendererComponent(JList<?> list, Object value,
-                    int index, boolean isSelected, boolean cellHasFocus) {
-                super.getListCellRendererComponent(list, value, index, isSelected, cellHasFocus);
-                
-                String username = (String) value;
-                boolean isOnline = model.getOnlineUsers().contains(username);
-                
-                // 使用不同颜色标识在线和离线用户
-                if (isOnline) {
-                    setForeground(new Color(0, 128, 0)); // 在线用户显示为绿色
-                    setText(username + " (在线)");
-                } else {
-                    setForeground(Color.GRAY); // 离线用户显示为灰色
-                    setText(username + " (离线)");
-                }
-                
-                return this;
-            }
-        });
-        
-        JScrollPane scrollPane = new JScrollPane(membersList);
-        scrollPane.setPreferredSize(new Dimension(250, 200));
-        panel.add(scrollPane, gbc);
-        
-        // 创建对话框
-        JDialog dialog = new JDialog(this, "创建群组", true);
-        dialog.setLayout(new BorderLayout());
-        dialog.add(panel, BorderLayout.CENTER);
-        
-        // 添加按钮面板
-        JPanel buttonPanel = new JPanel(new FlowLayout(FlowLayout.RIGHT));
-        JButton cancelButton = new JButton("取消");
-        JButton createButton = new JButton("创建");
-        
-        cancelButton.addActionListener(e -> dialog.dispose());
-        
-        createButton.addActionListener(e -> {
-            String groupName = groupNameField.getText().trim();
-            List<String> selectedMembers = membersList.getSelectedValuesList();
-            
-            if (groupName.isEmpty()) {
-                JOptionPane.showMessageDialog(dialog, "群组名称不能为空", "错误", JOptionPane.ERROR_MESSAGE);
-                return;
-            }
-            
-            if (selectedMembers.size() < 2) {
-                JOptionPane.showMessageDialog(dialog, "请至少选择两名在线群组成员", "错误", JOptionPane.ERROR_MESSAGE);
-                return;
-            }
-            
-            // 创建一个新的列表，以便添加当前用户
-            ArrayList<String> members = new ArrayList<>(selectedMembers);
-            
-            // 确保当前用户在群组中
-            if (!members.contains(currentUsername)) {
-                members.add(currentUsername);
-            }
-            
-            // 调用控制器创建群组
-            controller.createGroup(groupName, members);
-            dialog.dispose();
-        });
-        
-        buttonPanel.add(cancelButton);
-        buttonPanel.add(createButton);
-        dialog.add(buttonPanel, BorderLayout.SOUTH);
-        
-        // 设置对话框属性
-        dialog.pack();
-        dialog.setLocationRelativeTo(this);
-        dialog.setResizable(false);
-        dialog.setVisible(true);
-    }
-
-    /**
-     * 打开私聊窗口
-     */
-    public void openPrivateChat(String username) {
-        if (privateChatWindows.containsKey(username)) {
-            // 如果窗口已存在，则激活它
-            ChatView chatView = privateChatWindows.get(username);
-            chatView.setVisible(true);
-            chatView.toFront();
-            chatView.requestFocus();
-            
-            // 将该用户的未读消息标记为已读
-            model.markMessagesAsRead(false, username);
-        } else {
-            // 创建新的聊天窗口
-            ChatView chatView = new ChatView(controller, model, false, username, username,false);
-            chatView.addWindowListener(new WindowAdapter() {
-                @Override
-                public void windowClosing(WindowEvent e) {
-                    privateChatWindows.remove(username);
-                }
-            });
-            privateChatWindows.put(username, chatView);
-            chatView.setVisible(true);
-            
-            // 将该用户的未读消息标记为已读
-            model.markMessagesAsRead(false, username);
-        }
-    }
-
-    /**
-     * 打开群聊窗口
-     */
-    public void openGroupChat(GroupItem group) {
-        int groupId = group.getId();
-        if (groupChatWindows.containsKey(groupId)) {
-            // 如果窗口已存在，则激活它
-            ChatView chatView = groupChatWindows.get(groupId);
-            chatView.setVisible(true);
-            chatView.toFront();
-            chatView.requestFocus();
-            
-            // 将该群组的未读消息标记为已读
-            model.markMessagesAsRead(true, String.valueOf(groupId));
-        } else {
-            // 创建新的聊天窗口
-            ChatView chatView = new ChatView(controller, model, true, String.valueOf(groupId), group.getName(),false);
-            chatView.addWindowListener(new WindowAdapter() {
-                @Override
-                public void windowClosing(WindowEvent e) {
-                    groupChatWindows.remove(groupId);
-                }
-            });
-            groupChatWindows.put(groupId, chatView);
-            chatView.setVisible(true);
-            
-            // 将该群组的未读消息标记为已读
-            model.markMessagesAsRead(true, String.valueOf(groupId));
-        }
-    }
-
-    /**
-     * 关闭所有聊天窗口
-     */
-    public void closeAllChatWindows() {
-        for (ChatView chatView : privateChatWindows.values()) {
-            chatView.dispose();
-        }
-        privateChatWindows.clear();
-        
-        for (ChatView chatView : groupChatWindows.values()) {
-            chatView.dispose();
-        }
-        groupChatWindows.clear();
-
-        for (ChatView chatView : teamChatWindows.values()) {
-            chatView.dispose();
-        }
-        teamChatWindows.clear();
-    }
-
-    /**
-     * 更新用户列表
-     */
-    public void updateUserList() {
-        SwingUtilities.invokeLater(() -> {
-            userListModel.clear();
-            ArrayList<String> allUsers = model.getOnlineUsers();
-            ArrayList<String> onlineUsers = model.getOnlineUsers();
-            
-            if (allUsers != null) {
-                for (String user : allUsers) {
-                    userListModel.addElement(user);
-                }
+                viewInvitationsButton.setForeground(AppTheme.TEXT);
             }
         });
     }
 
-    /**
-     * 更新群组列表
-     */
-    public void updateGroupList() {
-        SwingUtilities.invokeLater(() -> {
-            groupListModel.clear();
-            Map<Integer, Group_info> groups = model.getGroups();
-            if (groups != null) {
-                for (Group_info group : groups.values()) {
-                    groupListModel.addElement(new GroupItem(group));
-                }
-            }
-        });
-    }
-
-    /**
-     * 显示错误消息
-     */
     public void showError(String error) {
-        JOptionPane.showMessageDialog(this, error, "错误", JOptionPane.ERROR_MESSAGE);
+        onEdt(() -> JOptionPane.showMessageDialog(this, error, "错误", JOptionPane.ERROR_MESSAGE));
     }
 
-    /**
-     * 显示提示消息
-     */
     public void showMessage(String message) {
-        JOptionPane.showMessageDialog(this, message, "提示", JOptionPane.INFORMATION_MESSAGE);
+        onEdt(() -> JOptionPane.showMessageDialog(this, message, "提示", JOptionPane.INFORMATION_MESSAGE));
     }
 
-    /**
-     * 更新状态标签
-     */
     public void updateStatus(String status) {
-        statusLabel.setText(status);
+        onEdt(() -> statusLabel.setText(status));
     }
 
-    /**
-     * 模型更新回调
-     */
     @Override
     public void onModelUpdate(UpdateType updateType) {
         switch (updateType) {
@@ -642,318 +1139,227 @@ public class ContactListView extends JFrame implements ModelObserver {
                 updateGroupList();
                 break;
             case CHAT:
-                // 聊天消息由各聊天窗口处理
-                // 但我们需要更新联系人列表以显示未读消息状态
+                onEdt(() -> handleIncomingMessageNotification(model.getLastChatMessage()));
                 updateUserList();
-                // 同时更新群组列表，显示群聊未读消息
                 updateGroupList();
-                break;
-            case ORGANIZATIONS: // 小组列表更新
                 updateTeamList();
                 break;
-            case TEAM_INVITATIONS: // 小组邀请更新
+            case ORGANIZATIONS:
+                updateTeamList();
+                break;
+            case TEAM_INVITATIONS:
                 updateInvitationStatus();
+                break;
+            default:
                 break;
         }
     }
 
-    /**
-     * 联系人列表单元格渲染器
-     */
     private class ContactListCellRenderer extends DefaultListCellRenderer {
         private static final long serialVersionUID = 1L;
 
         @Override
-        public Component getListCellRendererComponent(JList<?> list, Object value, int index, boolean isSelected, boolean cellHasFocus) {
-            JPanel panel = new JPanel(new BorderLayout(10, 0));
-            panel.setBorder(BorderFactory.createEmptyBorder(5, 10, 5, 10));
-            
-            if (isSelected) {
-                panel.setBackground(new Color(230, 240, 250));
-                panel.setBorder(BorderFactory.createMatteBorder(0, 3, 0, 0, new Color(0, 120, 215)));
-            } else {
-                panel.setBackground(list.getBackground());
-            }
-            
+        public Component getListCellRendererComponent(JList<?> list, Object value, int index,
+                                                      boolean isSelected, boolean cellHasFocus) {
             String username = (String) value;
+            boolean isSelf = username.equals(currentUsername);
             boolean isOnline = model.getOnlineUsers().contains(username);
-            
-            // 创建头像面板
-            JPanel avatarPanel = new JPanel() {
-                @Override
-                protected void paintComponent(Graphics g) {
-                    super.paintComponent(g);
-                    g.setColor(new Color(200, 200, 200));
-                    g.fillOval(0, 0, getWidth(), getHeight());
-                    g.setColor(Color.WHITE);
-                    g.drawOval(0, 0, getWidth() - 1, getHeight() - 1);
-                    
-                    // 绘制用户名首字母
-                    if (username != null && !username.isEmpty()) {
-                        g.setColor(Color.WHITE);
-                        g.setFont(new Font("宋体", Font.BOLD, 16));
-                        String initial = username.substring(0, 1).toUpperCase();
-                        FontMetrics fm = g.getFontMetrics();
-                        int x = (getWidth() - fm.stringWidth(initial)) / 2;
-                        int y = ((getHeight() - fm.getHeight()) / 2) + fm.getAscent();
-                        g.drawString(initial, x, y);
-                    }
-                }
-            };
-            avatarPanel.setPreferredSize(new Dimension(40, 40));
-            
-            // 创建用户信息面板
-            JPanel infoPanel = new JPanel(new BorderLayout());
+
+            int unreadCount = 0;
+            if (!isSelf) {
+                unreadCount = model.getUnreadMessages(false, username).size();
+            }
+            boolean hasUnread = unreadCount > 0;
+
+            JPanel panel = new JPanel(new BorderLayout(10, 0));
+            panel.setBackground(isSelected ? AppTheme.ACCENT_SOFT : (hasUnread ? AppTheme.DANGER_SOFT : AppTheme.CARD));
+            panel.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(0, 3, 0, 0, isSelected ? AppTheme.ACCENT : new Color(0, 0, 0, 0)),
+                BorderFactory.createEmptyBorder(8, 10, 8, 10)
+            ));
+
+            Avatar avatar = new Avatar(username, 36);
+            avatar.setOnline(isOnline);
+
+            JPanel infoPanel = new JPanel(new BorderLayout(0, 2));
             infoPanel.setOpaque(false);
-            
-            // 检查是否有未读消息
-            boolean hasUnread = false;
-            final int unreadCount;
-            if (!username.equals(currentUsername)) {
-                java.util.List<Chat_info> unreadMessages = model.getUnreadMessages(false, username);
-                unreadCount = unreadMessages.size();
-                hasUnread = unreadCount > 0;
-            } else {
-                unreadCount = 0;
-            }
-            
-            // 创建用户名标签，如果有未读消息，添加提示
-            JLabel nameLabel = new JLabel(username);
-            nameLabel.setFont(new Font("宋体", Font.BOLD, 14));
-            
-            if (hasUnread) {
-                nameLabel.setText(username + " [" + unreadCount + "条新消息]");
-                nameLabel.setForeground(new Color(255, 0, 0)); // 红色显示
-            }
-            
-            // 如果是当前用户，特殊标记
-            if (username.equals(currentUsername)) {
-                nameLabel.setText(username + " (我)");
-                nameLabel.setForeground(new Color(0, 102, 204));
-            }
-            
-            // 创建状态标签
-            JLabel statusLabel = new JLabel(isOnline ? "在线" : "离线");
-            statusLabel.setFont(new Font("宋体", Font.PLAIN, 12));
-            statusLabel.setForeground(isOnline ? new Color(0, 128, 0) : Color.GRAY);
-            
-            // 如果有未读消息，修改状态标签
-            if (hasUnread) {
-                statusLabel.setText(isOnline ? "在线 - 有新消息" : "离线 - 有新消息");
-                statusLabel.setForeground(new Color(255, 0, 0));
-            }
-            
+
+            JLabel nameLabel = new JLabel(isSelf ? username + " (我)" : username);
+            nameLabel.setFont(AppTheme.uiFont(Font.BOLD, 13.5f));
+            nameLabel.setForeground(isSelf ? AppTheme.ACCENT : AppTheme.TEXT);
+
+            JLabel subLabel = new JLabel(hasUnread ? unreadCount + " 条未读消息" : (isOnline ? "在线" : "离线"));
+            subLabel.setFont(AppTheme.uiFont(Font.PLAIN, 11.5f));
+            subLabel.setForeground(hasUnread ? AppTheme.DANGER : (isOnline ? AppTheme.SUCCESS : AppTheme.TEXT_MUTED));
+
             infoPanel.add(nameLabel, BorderLayout.CENTER);
-            infoPanel.add(statusLabel, BorderLayout.SOUTH);
-            
-            panel.add(avatarPanel, BorderLayout.WEST);
+            infoPanel.add(subLabel, BorderLayout.SOUTH);
+
+            panel.add(avatar, BorderLayout.WEST);
             panel.add(infoPanel, BorderLayout.CENTER);
-            
-            // 如果有未读消息，添加提示图标
+
             if (hasUnread) {
-                JPanel notificationPanel = new JPanel() {
-                    @Override
-                    protected void paintComponent(Graphics g) {
-                        super.paintComponent(g);
-                        g.setColor(new Color(255, 0, 0));
-                        g.fillOval(0, 0, 16, 16);
-                        g.setColor(Color.WHITE);
-                        g.setFont(new Font("宋体", Font.BOLD, 10));
-                        String count = String.valueOf(unreadCount);
-                        FontMetrics fm = g.getFontMetrics();
-                        int x = (getWidth() - fm.stringWidth(count)) / 2;
-                        int y = ((getHeight() - fm.getHeight()) / 2) + fm.getAscent();
-                        g.drawString(count, x, y);
-                    }
-                };
-                notificationPanel.setPreferredSize(new Dimension(16, 16));
-                panel.add(notificationPanel, BorderLayout.EAST);
+                PillLabel badge = new PillLabel(String.valueOf(unreadCount), AppTheme.DANGER, Color.WHITE);
+                JPanel badgeWrap = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 8));
+                badgeWrap.setOpaque(false);
+                badgeWrap.add(badge);
+                panel.add(badgeWrap, BorderLayout.EAST);
             }
-            
+
             return panel;
         }
     }
 
-    /**
-     * 群组列表单元格渲染器
-     */
     private class GroupListCellRenderer extends DefaultListCellRenderer {
         private static final long serialVersionUID = 1L;
 
         @Override
-        public Component getListCellRendererComponent(JList<?> list, Object value, int index, boolean isSelected, boolean cellHasFocus) {
-            JPanel panel = new JPanel(new BorderLayout(10, 0));
-            panel.setBorder(BorderFactory.createEmptyBorder(5, 10, 5, 10));
-            
-            if (isSelected) {
-                panel.setBackground(new Color(230, 240, 250));
-                panel.setBorder(BorderFactory.createMatteBorder(0, 3, 0, 0, new Color(0, 120, 215)));
-            } else {
-                panel.setBackground(list.getBackground());
-            }
-            
+        public Component getListCellRendererComponent(JList<?> list, Object value, int index,
+                                                      boolean isSelected, boolean cellHasFocus) {
             GroupItem group = (GroupItem) value;
-            
-            // 检查是否有未读消息
-            boolean hasUnread = false;
-            final int unreadCount;
-            java.util.List<Chat_info> unreadMessages = model.getUnreadMessages(true, String.valueOf(group.getId()));
-            unreadCount = unreadMessages.size();
-            hasUnread = unreadCount > 0;
-            
-            // 创建群组图标面板
-            JPanel iconPanel = new JPanel() {
-                @Override
-                protected void paintComponent(Graphics g) {
-                    super.paintComponent(g);
-                    g.setColor(new Color(102, 153, 255));
-                    g.fillRoundRect(0, 0, getWidth(), getHeight(), 10, 10);
-                    g.setColor(Color.WHITE);
-                    g.drawRoundRect(0, 0, getWidth() - 1, getHeight() - 1, 10, 10);
-                    
-                    // 绘制群组名首字母
-                    String name = group.getName();
-                    if (name != null && !name.isEmpty()) {
-                        g.setColor(Color.WHITE);
-                        g.setFont(new Font("宋体", Font.BOLD, 16));
-                        String initial = name.substring(0, 1).toUpperCase();
-                        FontMetrics fm = g.getFontMetrics();
-                        int x = (getWidth() - fm.stringWidth(initial)) / 2;
-                        int y = ((getHeight() - fm.getHeight()) / 2) + fm.getAscent();
-                        g.drawString(initial, x, y);
-                    }
-                }
-            };
-            iconPanel.setPreferredSize(new Dimension(40, 40));
-            
-            // 创建群组信息面板
-            JPanel infoPanel = new JPanel(new BorderLayout());
+
+            int unreadCount = model.getUnreadMessages(true, String.valueOf(group.getId())).size();
+            boolean hasUnread = unreadCount > 0;
+
+            JPanel panel = new JPanel(new BorderLayout(10, 0));
+            panel.setBackground(isSelected ? AppTheme.ACCENT_SOFT : (hasUnread ? AppTheme.DANGER_SOFT : AppTheme.CARD));
+            panel.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(0, 3, 0, 0, isSelected ? AppTheme.ACCENT : new Color(0, 0, 0, 0)),
+                BorderFactory.createEmptyBorder(8, 10, 8, 10)
+            ));
+
+            Avatar icon = new Avatar(group.getName(), 36, true);
+
+            JPanel infoPanel = new JPanel(new BorderLayout(0, 2));
             infoPanel.setOpaque(false);
-            
+
             JLabel nameLabel = new JLabel(group.getName());
-            nameLabel.setFont(new Font("宋体", Font.BOLD, 14));
-            
-            // 如果有未读消息，修改名称标签
-            if (hasUnread) {
-                nameLabel.setText(group.getName() + " [" + unreadCount + "条新消息]");
-                nameLabel.setForeground(new Color(255, 0, 0)); // 红色显示
-            }
-            
-            JLabel memberCountLabel = new JLabel(group.getGroupInfo().getMembers().size() + "人");
-            memberCountLabel.setFont(new Font("宋体", Font.PLAIN, 12));
-            memberCountLabel.setForeground(Color.GRAY);
-            
-            // 如果有未读消息，修改成员数量标签
-            if (hasUnread) {
-                memberCountLabel.setText(group.getGroupInfo().getMembers().size() + "人 - 有新消息");
-                memberCountLabel.setForeground(new Color(255, 0, 0));
-            }
-            
+            nameLabel.setFont(AppTheme.uiFont(Font.BOLD, 13.5f));
+            nameLabel.setForeground(AppTheme.TEXT);
+
+            int memberSize = group.getGroupInfo().getMembers() == null ? 0 : group.getGroupInfo().getMembers().size();
+            JLabel subLabel = new JLabel(hasUnread ? memberSize + " 名成员 · " + unreadCount + " 条新消息" : memberSize + " 名成员");
+            subLabel.setFont(AppTheme.uiFont(Font.PLAIN, 11.5f));
+            subLabel.setForeground(hasUnread ? AppTheme.DANGER : AppTheme.TEXT_MUTED);
+
             infoPanel.add(nameLabel, BorderLayout.CENTER);
-            infoPanel.add(memberCountLabel, BorderLayout.SOUTH);
-            
-            panel.add(iconPanel, BorderLayout.WEST);
+            infoPanel.add(subLabel, BorderLayout.SOUTH);
+
+            panel.add(icon, BorderLayout.WEST);
             panel.add(infoPanel, BorderLayout.CENTER);
-            
-            // 如果有未读消息，添加提示图标
+
             if (hasUnread) {
-                JPanel notificationPanel = new JPanel() {
-                    @Override
-                    protected void paintComponent(Graphics g) {
-                        super.paintComponent(g);
-                        g.setColor(new Color(255, 0, 0));
-                        g.fillOval(0, 0, 16, 16);
-                        g.setColor(Color.WHITE);
-                        g.setFont(new Font("宋体", Font.BOLD, 10));
-                        String count = String.valueOf(unreadCount);
-                        FontMetrics fm = g.getFontMetrics();
-                        int x = (getWidth() - fm.stringWidth(count)) / 2;
-                        int y = ((getHeight() - fm.getHeight()) / 2) + fm.getAscent();
-                        g.drawString(count, x, y);
-                    }
-                };
-                notificationPanel.setPreferredSize(new Dimension(16, 16));
-                panel.add(notificationPanel, BorderLayout.EAST);
+                PillLabel badge = new PillLabel(String.valueOf(unreadCount), AppTheme.DANGER, Color.WHITE);
+                JPanel badgeWrap = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 8));
+                badgeWrap.setOpaque(false);
+                badgeWrap.add(badge);
+                panel.add(badgeWrap, BorderLayout.EAST);
             }
-            
+
             return panel;
         }
     }
+
     private class TeamListCellRenderer extends DefaultListCellRenderer {
+        private static final long serialVersionUID = 1L;
+
         @Override
-        public Component getListCellRendererComponent(JList<?> list, Object value, int index, boolean isSelected, boolean cellHasFocus) {
-            JPanel panel = new JPanel(new BorderLayout(10, 0));
-            panel.setBorder(BorderFactory.createEmptyBorder(5, 10, 5, 10));
-
-            if (isSelected) {
-                panel.setBackground(new Color(230, 240, 250));
-            } else {
-                panel.setBackground(list.getBackground());
-            }
-
+        public Component getListCellRendererComponent(JList<?> list, Object value, int index,
+                                                      boolean isSelected, boolean cellHasFocus) {
             TeamItem team = (TeamItem) value;
 
-            JLabel iconLabel = new JLabel("组", SwingConstants.CENTER);
-            iconLabel.setOpaque(true);
-            iconLabel.setBackground(new Color(255, 165, 0));
-            iconLabel.setForeground(Color.WHITE);
-            iconLabel.setFont(new Font("SansSerif", Font.BOLD, 16));
-            iconLabel.setPreferredSize(new Dimension(40, 40));
+            int unreadCount = model.getTeamUnreadMessages(team.getId()).size();
+            boolean hasUnread = unreadCount > 0;
+
+            JPanel panel = new JPanel(new BorderLayout(10, 0));
+            panel.setBackground(isSelected ? AppTheme.ACCENT_SOFT : (hasUnread ? AppTheme.DANGER_SOFT : AppTheme.CARD));
+            panel.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(0, 3, 0, 0, isSelected ? AppTheme.ACCENT : new Color(0, 0, 0, 0)),
+                BorderFactory.createEmptyBorder(8, 10, 8, 10)
+            ));
+
+            Avatar icon = new Avatar(team.getName(), 36, true);
+
+            JPanel infoPanel = new JPanel(new BorderLayout(0, 2));
+            infoPanel.setOpaque(false);
 
             JLabel nameLabel = new JLabel(team.getName());
-            nameLabel.setFont(new Font("宋体", Font.BOLD, 14));
+            nameLabel.setFont(AppTheme.uiFont(Font.BOLD, 13.5f));
+            nameLabel.setForeground(AppTheme.TEXT);
 
-            JLabel memberCountLabel = new JLabel(team.getTeamInfo().getMembers().size() + "人");
-            memberCountLabel.setFont(new Font("宋体", Font.PLAIN, 12));
-            memberCountLabel.setForeground(Color.GRAY);
+            int memberSize = team.getTeamInfo().getMembers() == null ? 0 : team.getTeamInfo().getMembers().size();
+            JLabel subLabel = new JLabel(hasUnread ? memberSize + " 名成员 · " + unreadCount + " 条新消息" : memberSize + " 名成员 · 小组");
+            subLabel.setFont(AppTheme.uiFont(Font.PLAIN, 11.5f));
+            subLabel.setForeground(hasUnread ? AppTheme.DANGER : AppTheme.TEXT_MUTED);
 
-            JPanel infoPanel = new JPanel(new BorderLayout());
-            infoPanel.setOpaque(false);
             infoPanel.add(nameLabel, BorderLayout.CENTER);
-            infoPanel.add(memberCountLabel, BorderLayout.SOUTH);
+            infoPanel.add(subLabel, BorderLayout.SOUTH);
 
-            panel.add(iconLabel, BorderLayout.WEST);
+            panel.add(icon, BorderLayout.WEST);
             panel.add(infoPanel, BorderLayout.CENTER);
 
+            if (hasUnread) {
+                PillLabel badge = new PillLabel(String.valueOf(unreadCount), AppTheme.DANGER, Color.WHITE);
+                JPanel badgeWrap = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 8));
+                badgeWrap.setOpaque(false);
+                badgeWrap.add(badge);
+                panel.add(badgeWrap, BorderLayout.EAST);
+            }
             return panel;
         }
     }
-    /**
-     * 群组项包装类
-     */
+
     public static class GroupItem {
-        private Group_info groupInfo;
-        
+        private final Group_info groupInfo;
+
         public GroupItem(Group_info groupInfo) {
             this.groupInfo = groupInfo;
         }
-        
+
         public int getId() {
             return groupInfo.get_Group_id();
         }
-        
+
         public String getName() {
             return groupInfo.get_Group_name();
         }
-        
+
         public Group_info getGroupInfo() {
             return groupInfo;
         }
-        
+
         @Override
         public String toString() {
             return getName();
         }
     }
-    public static class TeamItem {
-        private Org_info teamInfo;
-        public TeamItem(Org_info teamInfo) { this.teamInfo = teamInfo; }
-        public int getId() { return teamInfo.getOrg_id(); }
-        public String getName() { return teamInfo.getOrg_name(); }
-        public Org_info getTeamInfo() { return teamInfo; }
-        public int getGroupId() { return teamInfo.getGroup_id(); }
-        @Override
-        public String toString() { return getName(); }
-    }
 
+    public static class TeamItem {
+        private final Org_info teamInfo;
+
+        public TeamItem(Org_info teamInfo) {
+            this.teamInfo = teamInfo;
+        }
+
+        public int getId() {
+            return teamInfo.getOrg_id();
+        }
+
+        public String getName() {
+            return teamInfo.getOrg_name();
+        }
+
+        public Org_info getTeamInfo() {
+            return teamInfo;
+        }
+
+        public int getGroupId() {
+            return teamInfo.getGroup_id();
+        }
+
+        @Override
+        public String toString() {
+            return getName();
+        }
+    }
 }
