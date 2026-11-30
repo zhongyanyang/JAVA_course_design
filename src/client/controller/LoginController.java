@@ -2,6 +2,10 @@ package client.controller;
 
 import java.io.IOException;
 import java.net.Socket;
+import java.net.InetSocketAddress;
+import javax.swing.SwingUtilities;
+import javax.swing.SwingWorker;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import client.MessageSender;
 import client.MessageListener;
@@ -20,6 +24,8 @@ public class LoginController {
     private LoginView loginView;
     private LoginCallback loginCallback;
     private MessageSender messageSender;
+    private MessageListener activeListener;
+    private final AtomicBoolean connecting = new AtomicBoolean();
 
     /*
         构造函数
@@ -50,6 +56,8 @@ public class LoginController {
         if (loginView == null) {
             loginView = new LoginView(this);
         }
+        loginView.resetLoginForm();
+        loginView.resetRegisterForm();
         loginView.setVisible(true);
     }
 
@@ -67,46 +75,7 @@ public class LoginController {
             return;
         }
         
-        // 尝试连接到指定的服务器
-        try {
-            // 创建新的Socket连接
-            Socket socket = new Socket(server, port);
-            
-            // 更新MessageSender的Socket连接
-            messageSender.setSocket(socket);
-            
-            // 显示连接成功消息
-            loginView.showMessage("已成功连接到服务器: " + server + ":" + port);
-            
-            // 初始化并启动消息监听线程
-            MessageListener messageListener = new MessageListener(socket, model, this, null, null);
-            messageListener.setMessageSender(messageSender);
-            messageListener.start();
-            
-            // 将 MessageListener 实例保存到 Client 类中
-            if (loginCallback instanceof client.Client) {
-                ((client.Client) loginCallback).setMessageListener(messageListener);
-            }
-            
-            // 发送登录请求
-            boolean success = messageSender.sendLoginRequest(username, password);
-            
-            if (success) {
-                loginView.showLoginInProgress();
-            } else {
-                loginView.showError("发送登录请求失败");
-                // 停止消息监听线程
-                messageListener.stopListening();
-                // 关闭Socket连接
-                try {
-                    socket.close();
-                } catch (IOException e) {
-                    // 忽略关闭异常
-                }
-            }
-        } catch (IOException e) {
-            loginView.showError("无法连接到服务器: " + server + ":" + port + "\n" + e.getMessage());
-        }
+        connectAndAuthenticate(server, port, username, password, false);
     }
     
     /*
@@ -137,46 +106,7 @@ public class LoginController {
             return;
         }
         
-        // 尝试连接到指定的服务器
-        try {
-            // 创建新的Socket连接
-            Socket socket = new Socket(server, port);
-            
-            // 更新MessageSender的Socket连接
-            messageSender.setSocket(socket);
-            
-            // 显示连接成功消息
-            loginView.showMessage("已成功连接到服务器: " + server + ":" + port);
-            
-            // 初始化并启动消息监听线程
-            MessageListener messageListener = new MessageListener(socket, model, this, null, null);
-            messageListener.setMessageSender(messageSender);
-            messageListener.start();
-            
-            // 将 MessageListener 实例保存到 Client 类中
-            if (loginCallback instanceof client.Client) {
-                ((client.Client) loginCallback).setMessageListener(messageListener);
-            }
-            
-            // 发送注册请求
-            boolean success = messageSender.sendRegisterRequest(username, password);
-            
-            if (success) {
-                loginView.showRegisterInProgress();
-            } else {
-                loginView.showError("发送注册请求失败");
-                // 停止消息监听线程
-                messageListener.stopListening();
-                // 关闭Socket连接
-                try {
-                    socket.close();
-                } catch (IOException e) {
-                    // 忽略关闭异常
-                }
-            }
-        } catch (IOException e) {
-            loginView.showError("无法连接到服务器: " + server + ":" + port + "\n" + e.getMessage());
-        }
+        connectAndAuthenticate(server, port, username, password, true);
     }
     
     /*
@@ -185,6 +115,54 @@ public class LoginController {
     public void register(String username, String password, String confirmPassword) {
         // 使用默认服务器地址和端口号
         register("localhost", 6688, username, password, confirmPassword);
+    }
+
+    /** Connect on a worker; publish all model/view changes on Swing's EDT. */
+    private void connectAndAuthenticate(String host, int port, String username, String password, boolean registration) {
+        if (!connecting.compareAndSet(false, true)) return;
+        if (registration) loginView.showRegisterInProgress(); else loginView.showLoginInProgress();
+        new SwingWorker<Void, Void>() {
+            private Socket connected;
+            @Override protected Void doInBackground() throws Exception {
+                connected = new Socket();
+                try {
+                    connected.connect(new InetSocketAddress(host, port), 5000);
+                    connected.setTcpNoDelay(true);
+                    SwingUtilities.invokeAndWait(() -> {
+                        closeConnection();
+                        model.clear();
+                        messageSender.setSocket(connected);
+                        activeListener = new MessageListener(connected, model, LoginController.this, null, null);
+                        activeListener.setMessageSender(messageSender);
+                        if (loginCallback instanceof client.Client)
+                            ((client.Client) loginCallback).setMessageListener(activeListener);
+                        activeListener.start();
+                    });
+                    boolean sent = registration ? messageSender.sendRegisterRequest(username, password)
+                                                : messageSender.sendLoginRequest(username, password);
+                    if (!sent) throw new IOException("发送请求失败");
+                    return null;
+                } catch (Exception e) {
+                    IOStream.close(connected);
+                    throw e;
+                }
+            }
+            @Override protected void done() {
+                connecting.set(false);
+                try { get(); }
+                catch (Exception e) {
+                    if (messageSender.getSocket() == connected) closeConnection();
+                    String reason = e.getCause() == null ? e.getMessage() : e.getCause().getMessage();
+                    if (registration) onRegisterFailure("无法连接到服务器：" + reason);
+                    else onLoginFailure("无法连接到服务器：" + reason);
+                }
+            }
+        }.execute();
+    }
+
+    public void closeConnection() {
+        if (activeListener != null) { activeListener.stopListening(); activeListener = null; }
+        messageSender.setSocket(null);
     }
 
     /*
@@ -218,6 +196,8 @@ public class LoginController {
     */
     public void onRegisterSuccess(String username) {
         if (loginView != null) {
+            loginView.resetRegisterForm();
+            loginView.resetLoginForm();
             loginView.showMessage("注册成功，请使用新账号登录");
             loginView.switchToLoginPanel();
             loginView.setUsername(username);
@@ -237,11 +217,14 @@ public class LoginController {
     /*
         登出回调
     */
+    public void onConnectionLost() {
+        if (loginCallback instanceof client.Client) ((client.Client) loginCallback).onConnectionLost();
+        else onLoginFailure("连接中断，请重新登录");
+    }
+
     public void onLogout() {
-        // 清除模型数据（已在MessageListener中处理）
-        
-        // 显示登录视图
-        showLoginView();
+        if (loginCallback != null) loginCallback.onLogout();
+        else { closeConnection(); model.clear(); showLoginView(); }
     }
     
     /*

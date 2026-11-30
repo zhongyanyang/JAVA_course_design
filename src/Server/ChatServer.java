@@ -1,67 +1,56 @@
 package Server;
+
 import Server.view.ServerWindow;
-
 import java.io.IOException;
-import java.net.InetAddress;
-import java.net.ServerSocket;
-import java.net.Socket;
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.Map;
+import java.net.*;
+import java.util.*;
+import java.util.concurrent.*;
 
-public class ChatServer {// 服务器启动入口
-    public ArrayList<String> online_users = new ArrayList<String>();//维护在线用户列表
-    public ArrayList<Socket> online_sockets = new ArrayList<Socket>();
-    public Map<String,Socket> userSocketMap = new HashMap<>();
-    public Map<Socket,ServerHandler> SocketHandlerMap = new HashMap<>();
-    public int port = 6688;
-    public String ip;
-    public ChatServer() {
-        try {
-            //建立服务器的Socket监听
-            ServerSocket sso = new ServerSocket(port);
-            ServerWindow ServerFrame  = new ServerWindow();
-            String ip = InetAddress.getLocalHost().getHostAddress();
-
-            ServerFrame.setVisible(true);
-            ServerFrame.setServerInfo("JAVA聊天",ip,port);
-            //循环是为了解决多客户端使用
-            while(true) {
-                //等待连接，阻塞实现，会得到一个客户端的连接
-                Socket socket = sso.accept();
-                ServerHandler serverHandler = new ServerHandler(socket,this,ServerFrame);//开启一个新的线程，用于服务这个连接上的用户
-                SocketHandlerMap.put(socket,serverHandler);
-                serverHandler.start();
-
-                ServerFrame.appendLog("服务器接受到客户端的连接：" + socket);
-            }
-        } catch (IOException e) {
-            e.printStackTrace();
+/** Original Swing server plus a console mode used by integration checks. */
+public class ChatServer implements AutoCloseable {
+    public final List<String> online_users = new CopyOnWriteArrayList<>();
+    public final List<Socket> online_sockets = new CopyOnWriteArrayList<>();
+    public final Map<String,Socket> userSocketMap = new ConcurrentHashMap<>();
+    public final Map<Socket,ServerHandler> SocketHandlerMap = new ConcurrentHashMap<>();
+    public final ServerTransferRelay transfers = new ServerTransferRelay(this);
+    public final int port;
+    public final String ip;
+    private final ServerSocket listener;
+    private final ServerEvents events;
+    private volatile boolean running=true;
+    public ChatServer(int port,ServerEvents events) throws IOException {
+        listener=new ServerSocket(port);this.port=listener.getLocalPort();this.events=events;
+        ip=InetAddress.getLocalHost().getHostAddress();
+    }
+    public void serve() throws IOException {
+        events.appendLog("LISTENING " + port);
+        while(running) {
+            try {
+                Socket socket=listener.accept();
+                ServerHandler handler=new ServerHandler(socket,this,events);
+                SocketHandlerMap.put(socket,handler);handler.start();
+            } catch(SocketException e) {if(running) throw e;}
         }
-
     }
-    public void add_online_user(String user){
-        this.online_users.add(user);
+    @Override public void close() throws IOException {
+        running=false;listener.close();
+        for(Socket socket:SocketHandlerMap.keySet()) io.IOStream.close(socket);
     }
-    public void remove_online_user(String user){
-        this.online_users.remove(user);
-    }
-    public static void main(String[] args) {
-        new ChatServer();
-    }
-    public void add_online_socket(Socket socket){
-        this.online_sockets.add(socket);
-    }
-    public void remove_online_socket(Socket socket){
-        this.online_sockets.remove(socket);
-    }
-
-    /**Add commentMore actions
-     * 根据用户名获取对应的Socket连接
-     * @param username 用户名
-     * @return 用户对应的Socket连接，如果用户不在线则返回null
-     */
-    public Socket getSocketByUsername(String username) {
-        return userSocketMap.get(username);
+    public void add_online_user(String user) { if(!online_users.contains(user))online_users.add(user); }
+    public void remove_online_user(String user) {online_users.remove(user);}
+    public void add_online_socket(Socket socket) {online_sockets.add(socket);}
+    public void remove_online_socket(Socket socket) {online_sockets.remove(socket);}
+    public Socket getSocketByUsername(String username) {return userSocketMap.get(username);}
+    public static void main(String[] args) throws Exception {
+        int port=Integer.getInteger("chat.port",6688);
+        boolean console=Arrays.asList(args).contains("--headless");
+        ServerEvents events;
+        if(console) events=ServerEvents.console();
+        else {
+            final ServerWindow[] view=new ServerWindow[1];
+            javax.swing.SwingUtilities.invokeAndWait(() -> {view[0]=new ServerWindow();view[0].setVisible(true);});
+            view[0].setServerInfo("JAVA聊天",InetAddress.getLocalHost().getHostAddress(),port);events=view[0];
+        }
+        try(ChatServer server=new ChatServer(port,events)) {server.serve();}
     }
 }

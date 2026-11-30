@@ -8,7 +8,7 @@ import java.io.Serial;
 import java.util.ArrayList;
 
 //服务器端主界面
-public class ServerWindow extends JFrame {
+public class ServerWindow extends JFrame implements Server.ServerEvents {
     public static final int WIDTH = 550;
     public static final int HEIGHT = 500;
     // 添加 volatile 确保线程可见性
@@ -168,7 +168,7 @@ public class ServerWindow extends JFrame {
         this.add(Server);
     }
 
-    public void updateUserList(ArrayList<String> users) {
+    public void updateUserList(java.util.List<String> users) {
         SwingUtilities.invokeLater(() -> {
             String[] userArray = users.toArray(new String[0]);
             userList.setListData(userArray);

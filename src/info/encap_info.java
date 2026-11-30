@@ -12,6 +12,9 @@ public class encap_info implements Serializable {//对各种消息进行封装
     private Org_info org_info;
     private File_info file_info; // 新增文件传输信息
     private Voice_info voice_info;
+    private Transfer_info transfer_info;
+    public Transfer_info get_transfer_info() { return transfer_info; }
+    public void set_transfer_info(Transfer_info value) { transfer_info = value; }
     
     public Chat_info get_chat_info(){
         return chat_info;

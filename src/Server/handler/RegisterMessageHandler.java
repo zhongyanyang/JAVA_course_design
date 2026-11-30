@@ -4,7 +4,7 @@ import java.io.IOException;
 import java.net.Socket;
 import Server.ChatServer;
 import Server.controller.ServerController;
-import Server.view.ServerWindow;
+import Server.ServerEvents;
 import info.encap_info;
 
 /**
@@ -13,7 +13,7 @@ import info.encap_info;
 public class RegisterMessageHandler implements MessageHandler {
     private ServerController controller;
     private ChatServer server;
-    private ServerWindow serverWindow;
+    private ServerEvents serverWindow;
     
     /**
      * 构造函数
@@ -21,7 +21,7 @@ public class RegisterMessageHandler implements MessageHandler {
      * @param server 聊天服务器
      * @param serverWindow 服务器窗口
      */
-    public RegisterMessageHandler(ServerController controller, ChatServer server, ServerWindow serverWindow) {
+    public RegisterMessageHandler(ServerController controller, ChatServer server, ServerEvents serverWindow) {
         this.controller = controller;
         this.server = server;
         this.serverWindow = serverWindow;

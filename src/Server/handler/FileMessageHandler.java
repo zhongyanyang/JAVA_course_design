@@ -8,7 +8,7 @@ import java.io.IOException;
 
 import Server.ChatServer;
 import Server.controller.ServerController;
-import Server.view.ServerWindow;
+import Server.ServerEvents;
 import info.File_info;
 import info.encap_info;
 import io.FileIO;
@@ -21,7 +21,7 @@ import io.IOStream;
 public class FileMessageHandler implements MessageHandler {
     private ServerController controller;
     private ChatServer server;
-    private ServerWindow serverWindow;
+    private ServerEvents serverWindow;
     private String currentUser;
 
     /**
@@ -31,7 +31,7 @@ public class FileMessageHandler implements MessageHandler {
      * @param serverWindow 服务器窗口
      * @param currentUser 当前用户
      */
-    public FileMessageHandler(ServerController controller, ChatServer server, ServerWindow serverWindow, String currentUser) {
+    public FileMessageHandler(ServerController controller, ChatServer server, ServerEvents serverWindow, String currentUser) {
         this.controller = controller;
         this.server = server;
         this.serverWindow = serverWindow;

@@ -407,7 +407,7 @@ public class ContactListView extends JFrame implements ModelObserver {
         gbc.weighty = 1.0;
         
         // 获取所有用户列表（排除当前用户）
-        ArrayList<String> allUsers = model.getAllUsers();
+        ArrayList<String> allUsers = model.getOnlineUsers();
         DefaultListModel<String> membersListModel = new DefaultListModel<>();
         
         for (String user : allUsers) {
@@ -465,8 +465,8 @@ public class ContactListView extends JFrame implements ModelObserver {
                 return;
             }
             
-            if (selectedMembers.isEmpty()) {
-                JOptionPane.showMessageDialog(dialog, "请至少选择一名群组成员", "错误", JOptionPane.ERROR_MESSAGE);
+            if (selectedMembers.size() < 2) {
+                JOptionPane.showMessageDialog(dialog, "请至少选择两名在线群组成员", "错误", JOptionPane.ERROR_MESSAGE);
                 return;
             }
             
@@ -558,7 +558,7 @@ public class ContactListView extends JFrame implements ModelObserver {
     /**
      * 关闭所有聊天窗口
      */
-    private void closeAllChatWindows() {
+    public void closeAllChatWindows() {
         for (ChatView chatView : privateChatWindows.values()) {
             chatView.dispose();
         }
@@ -581,7 +581,7 @@ public class ContactListView extends JFrame implements ModelObserver {
     public void updateUserList() {
         SwingUtilities.invokeLater(() -> {
             userListModel.clear();
-            ArrayList<String> allUsers = model.getAllUsers();
+            ArrayList<String> allUsers = model.getOnlineUsers();
             ArrayList<String> onlineUsers = model.getOnlineUsers();
             
             if (allUsers != null) {

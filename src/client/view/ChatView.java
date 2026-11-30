@@ -126,7 +126,7 @@ public class ChatView extends JFrame implements ModelObserver {
         // 添加窗口关闭事件处理
         addWindowListener(new WindowAdapter() {
             @Override
-            public void windowClosing(WindowEvent e) {
+            public void windowClosed(WindowEvent e) {
                 model.removeObserver(ChatView.this);
                 // 从控制器中移除此视图
                 controller.removeChatView(ChatView.this);
@@ -319,18 +319,13 @@ public class ChatView extends JFrame implements ModelObserver {
      * 发送文件
      */
     private void sendFile() {
+        if (isTeamChat) { showError("请在所属群聊中发送文件"); return; }
         JFileChooser fileChooser = new JFileChooser();
         fileChooser.setDialogTitle("选择要发送的文件");
         
         int result = fileChooser.showOpenDialog(this);
         if (result == JFileChooser.APPROVE_OPTION) {
             File selectedFile = fileChooser.getSelectedFile();
-            
-            // 检查文件大小
-            if (selectedFile.length() > 10 * 1024 * 1024) { // 限制文件大小为10MB
-                showError("文件过大，请选择小于10MB的文件");
-                return;
-            }
             
             // 询问文件描述
             String description = JOptionPane.showInputDialog(this, "请输入文件描述（可选）:", "文件描述", JOptionPane.QUESTION_MESSAGE);
@@ -363,6 +358,7 @@ public class ChatView extends JFrame implements ModelObserver {
      * 发送图片
      */
     private void sendImage() {
+        if (isTeamChat) { showError("请在所属群聊中发送图片"); return; }
         if (isGroupChat) {
             controller.sendGroupImage(targetId);
         } else {
@@ -375,7 +371,7 @@ public class ChatView extends JFrame implements ModelObserver {
      */
     private void initiateVoiceCall() {
         if (voiceCallController == null) {
-            showError("语音通话功能不可用");
+            showError("实验模式未启用原项目的 P2P 语音功能");
             return;
         }
         
@@ -637,6 +633,12 @@ public class ChatView extends JFrame implements ModelObserver {
      */
     public String getTargetId() {
         return targetId;
+    }
+
+    @Override public void dispose() {
+        model.removeObserver(this);
+        controller.removeChatView(this);
+        super.dispose();
     }
 
     /**

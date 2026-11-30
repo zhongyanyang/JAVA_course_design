@@ -3,7 +3,7 @@ package Server.controller;
 import Server.ChatServer;
 import Server.ServerHandler;
 import Server.model.ServerModel;
-import Server.view.ServerWindow;
+import Server.ServerEvents;
 import info.*;
 import io.FileIO;
 import io.IOStream;
@@ -15,13 +15,13 @@ import java.util.*;
 public class ServerController {
     Socket socket;
     ChatServer server;
-    ServerWindow ServerFrame;
+    ServerEvents ServerFrame;
     ServerHandler ServerHandler;
     HashMap<Integer,ArrayList<String>> OrgIDToUserList=new HashMap<>();//这是维护的一个，尚未接受邀请的小组的哈希表，是小组ID到未同意邀请的用户的列表
     //实例化model
     ServerModel model;
     String current_user;//标记当前线程服务的用户
-    public ServerController(Socket socket, ChatServer server, ServerWindow ServerFrame, ServerHandler handler) {//定义构造方法
+    public ServerController(Socket socket, ChatServer server, ServerEvents ServerFrame, ServerHandler handler) {//定义构造方法
         this.socket = socket;
         this.server = server;
         this.ServerFrame = ServerFrame;
@@ -48,6 +48,7 @@ public class ServerController {
             return false;
         }
 
+        clientLoginRequest.setLoginSuccessFlag(true);
         // --- 登录成功后的逻辑 ---
         ServerFrame.appendLog("用户 " + clientLoginRequest.getUserName() + " 登录成功");
         this.current_user = clientLoginRequest.getUserName();
@@ -167,6 +168,7 @@ public class ServerController {
 
     public void Chat_handler(encap_info INFO, encap_info RETURN) throws IOException {
         Chat_info ci = INFO.get_chat_info();
+        ci.setFrom_username(current_user);
         ci.setTransfer_status(true);
         FileIO FI = new FileIO();
         int targetId = ci.getGroup_id();
@@ -186,6 +188,7 @@ public class ServerController {
 
             ServerFrame.appendLog("处理群类消息，群ID: " + ci.getGroup_id() + "，发送者: " + current_user);
 
+            if (members == null || !members.contains(current_user)) return;
             model.filterOnlineMembers(members,this.server.online_users);//过滤一下非在线的人
             //已经确定要转发给谁了，那么就封装一下消息吧
             ServerFrame.appendLog("转发给在线成员: " + members);
@@ -234,7 +237,14 @@ public class ServerController {
         if(gi.isEstablish()){//如果是建立群聊的消息
             ServerFrame.appendLog(current_user + " 尝试创建新群组");
             FileIO fileio = new FileIO();
-            ArrayList<String> to_user = gi.getMembers();
+            ArrayList<String> to_user = new ArrayList<>(new LinkedHashSet<>(gi.getMembers()));
+            to_user.remove(current_user);
+            if (to_user.size() < 2 || !server.online_users.containsAll(to_user)) {
+                ServerFrame.appendLog("建群失败：请选择至少两名在线用户");
+                return;
+            }
+            to_user.add(current_user);
+            gi.setMembers(to_user);
             //为这个群聊分配一个随机ID
             int ID;
             while(true){
@@ -262,42 +272,21 @@ public class ServerController {
         }
     }
     public void LogoutHandler(encap_info INFO, encap_info RETURN) throws IOException {
-        //维护相关动态表格
-        ServerFrame.appendLog("用户 " + current_user + " 正在注销");
-
-        // 获取所有注册用户列表
-        FileIO FI = new FileIO();
-        ArrayList<String> allUsers = FI.getAllUsers();
-
-        // 先创建登出通知消息，在移除用户前准备好消息
-        Login_info logoutInfo = new Login_info();
-        logoutInfo.setUserName(current_user);
-        logoutInfo.setLoginSuccessFlag(false); // 设置为false表示用户下线
-        logoutInfo.setOnlineUsers(new ArrayList<>(server.online_users)); // 复制当前在线用户列表
-        logoutInfo.setAllUsers(allUsers); // 设置所有注册用户列表
-
-        // 从在线用户列表中移除当前用户
-        this.server.userSocketMap.remove(current_user);
-        this.server.online_users.remove(current_user);
-
-        // 更新服务器界面的用户列表
-        ServerFrame.updateUserList(server.online_users);
-        this.server.online_sockets.remove(socket);
-
-        // 更新登出通知消息中的在线用户列表（已移除当前用户）
-        logoutInfo.setOnlineUsers(server.online_users);
-
-        // 创建广播消息
-        encap_info broadcastInfo = new encap_info();
-        broadcastInfo.set_type(3); // 登录/登出消息类型
-        broadcastInfo.set_login_info(logoutInfo);
-
-        // 广播用户下线消息给所有在线用户
-        ServerFrame.appendLog("广播用户 " + current_user + " 下线消息给所有在线用户");
-        model.sendALL(broadcastInfo);
-
-        ServerFrame.appendLog("用户 " + current_user + " 已成功注销");
-        ServerFrame.appendLog("当前在线用户: " + server.online_users);
+        synchronized (server) {
+        if (current_user == null || !server.userSocketMap.remove(current_user, socket)) return;
+        server.online_users.remove(current_user);
+        server.online_sockets.remove(socket);
+        Login_info status = new Login_info();
+        status.setUserName(current_user);
+        status.setLoginSuccessFlag(false);
+        status.setOnlineUsers(new ArrayList<>(server.online_users));
+        status.setAllUsers(new FileIO().getAllUsers());
+        encap_info update = new encap_info();
+        update.set_type(3); update.set_login_info(status);
+        ServerFrame.updateUserList(new ArrayList<>(server.online_users));
+        model.sendALL(update);
+        ServerFrame.appendLog(current_user + " 已离线，在线列表已刷新");
+        }
     }
 
     public void Org_handler(encap_info INFO, encap_info RETURN) throws IOException {
@@ -495,6 +484,13 @@ public class ServerController {
     public void VoiceCall_handler(encap_info INFO, encap_info RETURN) throws IOException {
         Voice_info voiceInfo = INFO.get_voice_info();
         if (voiceInfo == null) return;
+        if (!Boolean.getBoolean("chat.voice.enabled")) {
+            voiceInfo.setStatus(Voice_info.CallStatus.ERROR);
+            voiceInfo.setError("实验模式未启用原项目的 P2P 语音功能");
+            RETURN.set_type(8); RETURN.set_voice_info(voiceInfo);
+            IOStream.writeMessage(socket, RETURN);
+            return;
+        }
 
         String fromUsername = voiceInfo.getFrom_username();
         ServerFrame.appendLog("接收到语音通话请求: 来自用户 " + fromUsername);

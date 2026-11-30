@@ -25,7 +25,7 @@ public class MessageListener extends Thread {
     private LoginController loginController; // 登录控制器
     private ChatController chatController; // 聊天控制器
     private VoiceCallController voiceCallController; // 语音通话控制器
-    private boolean running; // 运行标志位
+    private volatile boolean running; // 运行标志位
     private ClientMessageHandlerFactory handlerFactory; // 消息处理器工厂
     private MessageSender messageSender; // 消息发送器，用于重连
     
@@ -70,110 +70,58 @@ public class MessageListener extends Thread {
 
     @Override
     public void run() {
-        int reconnectAttempts = 0;
-        final int maxReconnectAttempts = 3;
-        
-        while (running) {
-            try {
-                // 检查socket是否关闭
-                if (socket == null || socket.isClosed()) {
-                    handleClosedSocket(reconnectAttempts, maxReconnectAttempts);
-                    reconnectAttempts++;
+        final long timeout = Long.getLong("chat.timeout.ms",15000L);
+        final java.util.concurrent.atomic.AtomicLong lastSeen = new java.util.concurrent.atomic.AtomicLong(System.nanoTime());
+        java.util.concurrent.ScheduledExecutorService heartbeat = java.util.concurrent.Executors.newScheduledThreadPool(2,r -> {
+            Thread thread = new Thread(r,"client-heartbeat"); thread.setDaemon(true); return thread;
+        });
+        // A separate watchdog can close the socket even when a write is stalled.
+        heartbeat.scheduleAtFixedRate(() -> {
+            if (running && java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-lastSeen.get()) > timeout)
+                IOStream.close(socket);
+        },1,1,java.util.concurrent.TimeUnit.SECONDS);
+        heartbeat.scheduleAtFixedRate(() -> {
+            if (!running || socket.isClosed()) return;
+            encap_info ping = new encap_info(); ping.set_type(9); IOStream.writeMessage(socket,ping);
+        },0,3,java.util.concurrent.TimeUnit.SECONDS);
+        try {
+            socket.setTcpNoDelay(true);
+            while (running && !socket.isClosed()) {
+                Object obj=IOStream.readMessage(socket);
+                if (!(obj instanceof encap_info)) break;
+                lastSeen.set(System.nanoTime());
+                encap_info info=(encap_info)obj;
+                if (info.get_type()==9) continue;
+                if (info.get_type()==10) {
+                    FileTransferClient.forSocket(socket).handle(info.get_transfer_info());
                     continue;
                 }
-                
-                // 从Socket读取消息，这会阻塞直到收到消息
-                Object obj = IOStream.readMessage(socket);
-                if (obj == null) {
-                    System.err.println("收到null消息，可能是连接已关闭");
-                    // 如果连接已关闭，等待重连
-                    Thread.sleep(1000);
-                    continue;
-                }
-                
-                // 重置重连计数
-                reconnectAttempts = 0;
-                
-                // 将消息转换为封装信息对象
-                encap_info info = (encap_info) obj;
-                
-                // 获取对应的消息处理器
-                ClientMessageHandler handler = handlerFactory.getHandler(info.get_type());
-                if (handler != null) {
-                    // 如果找到了处理器，则调用它处理消息
-                    handler.handle(info);
-                } else {
-                    System.out.println("Warning: 收到未知类型的消息: " + info.get_type());
-                }
-            } catch (ClassCastException e) {
-                // 消息类型转换错误
-                System.err.println("消息格式错误: " + e.getMessage());
-            } catch (InterruptedException e) {
-                // 线程被中断
-                System.err.println("线程被中断: " + e.getMessage());
-                Thread.currentThread().interrupt();
-                break;
-            } catch (Exception e) {
-                // 其他异常
-                System.err.println("接收消息时发生错误: " + e.getMessage());
-                e.printStackTrace();
-                
-                // 如果是Socket相关的异常，尝试重连
-                if (e instanceof SocketException || 
-                    (e.getCause() != null && e.getCause() instanceof SocketException)) {
-                    try {
-                        Thread.sleep(1000);
-                    } catch (InterruptedException ie) {
-                        Thread.currentThread().interrupt();
-                        break;
-                    }
-                }
+                javax.swing.SwingUtilities.invokeLater(() -> {
+                    if (messageSender != null && messageSender.getSocket() != socket) return;
+                    ClientMessageHandler handler=handlerFactory.getHandler(info.get_type());
+                    if (handler!=null) handler.handle(info);
+                });
             }
-        }
-        
-        // 线程结束时，释放 Socket 资源
-        if (socket != null && !socket.isClosed()) {
-            try {
-                socket.close();
-            } catch (IOException e) {
-                System.err.println("关闭Socket时发生错误: " + e.getMessage());
-            }
-        }
-        
-        System.out.println("消息监听线程已停止");
-    }
-    
-    /**
-     * 处理Socket关闭的情况
-     */
-    private void handleClosedSocket(int reconnectAttempts, int maxReconnectAttempts) throws InterruptedException {
-        if (messageSender != null) {
-            // 尝试通过messageSender重连
-            Socket newSocket = messageSender.getSocket();
-            if (newSocket != null && !newSocket.isClosed()) {
-                this.socket = newSocket;
-                System.out.println("MessageListener: 使用MessageSender提供的新Socket");
-            } else {
-                // 如果重连次数超过上限，则停止监听
-                if (reconnectAttempts >= maxReconnectAttempts) {
-                    System.err.println("重连次数超过上限，停止监听");
-                    stopListening();
-                    return;
-                }
-                System.err.println("Socket已关闭，等待重连... 尝试次数: " + (reconnectAttempts + 1));
-                Thread.sleep(2000); // 等待2秒后再次检查
-            }
-        } else {
-            System.err.println("Socket已关闭且无法重连，停止监听");
-            stopListening();
+        } catch (Exception e) { System.err.println("连接结束："+e.getMessage()); }
+        finally {
+            heartbeat.shutdownNow(); IOStream.close(socket); FileTransferClient.release(socket);
+            boolean unexpected=running && messageSender!=null && messageSender.getSocket()==socket; running=false;
+            if (unexpected) javax.swing.SwingUtilities.invokeLater(() -> {
+                if (messageSender.getSocket()!=socket) return;
+                model.setOnlineUsers(new java.util.ArrayList<>());
+                model.setLoggedIn(false);
+                if (loginController!=null) loginController.onConnectionLost();
+            });
         }
     }
-    
+
     /*
         停止监听线程
     */
     public void stopListening() {
         this.running = false;
+        IOStream.close(socket);
+        FileTransferClient.release(socket);
         // 中断线程，如果它在阻塞状态
         this.interrupt();
     }
@@ -191,20 +139,9 @@ public class MessageListener extends Thread {
      * @param chatInfo 聊天信息
      */
     public static void notifyFileMessage(File_info fileInfo, Chat_info chatInfo) {
-        if (instance != null && instance.chatController != null) {
-            // 将文件消息添加到聊天记录
-            instance.chatController.onNewMessage(chatInfo);
-            
-            // 创建一个封装信息，传递给文件消息处理器
-            encap_info info = new encap_info();
-            info.set_type(7); // 7代表文件传输消息
-            info.set_file_info(fileInfo);
-            
-            // 获取文件消息处理器并处理
-            ClientMessageHandler handler = instance.handlerFactory.getHandler(7);
-            if (handler != null) {
-                handler.handle(info);
-            }
-        }
+        if (instance == null || instance.chatController == null) return;
+        encap_info message = new encap_info(); message.set_type(7); message.set_file_info(fileInfo);
+        ClientMessageHandler handler=instance.handlerFactory.getHandler(7);
+        if (handler!=null) handler.handle(message);
     }
 }

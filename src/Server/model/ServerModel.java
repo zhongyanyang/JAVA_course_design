@@ -48,7 +48,7 @@ public class ServerModel {
         FileIO fileio = new FileIO();
         return fileio.validateUser(userName,password);//用户名密码正确
     }
-    public boolean checkUserOnline(String User,ArrayList<String> online_users){
+    public boolean checkUserOnline(String User,java.util.List<String> online_users){
         boolean flag = false;
         for(int i = 0;i<online_users.size();i++){
             if(online_users.get(i).equals(User)){
@@ -67,7 +67,7 @@ public class ServerModel {
     /*
     * 过滤转发列表中非在线的用户
     * */
-    public void filterOnlineMembers(ArrayList<String> group_members, ArrayList<String> online_users) {
+    public void filterOnlineMembers(ArrayList<String> group_members, java.util.List<String> online_users) {
         if(online_users.isEmpty()){
             return;
         }

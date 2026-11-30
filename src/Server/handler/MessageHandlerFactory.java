@@ -4,7 +4,7 @@ import java.util.HashMap;
 import java.util.Map;
 import Server.ChatServer;
 import Server.controller.ServerController;
-import Server.view.ServerWindow;
+import Server.ServerEvents;
 
 /**
  * 消息处理器工厂
@@ -20,7 +20,7 @@ public class MessageHandlerFactory {
      * @param serverWindow 服务器窗口
      * @param currentUser 当前用户
      */
-    public MessageHandlerFactory(ServerController controller, ChatServer server, ServerWindow serverWindow, String currentUser) {
+    public MessageHandlerFactory(ServerController controller, ChatServer server, ServerEvents serverWindow, String currentUser) {
         // 注册各种消息处理器
         handlers.put(1, new GroupMessageHandler(controller, server, serverWindow, currentUser));
         handlers.put(2, new LogoutMessageHandler(controller, server, serverWindow, currentUser));

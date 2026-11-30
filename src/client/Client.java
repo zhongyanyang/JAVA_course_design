@@ -37,7 +37,8 @@ public class Client implements LoginCallback {
         this.loginController.setLoginCallback(this);
         
         this.chatController = new ChatController(model, messageSender);
-        this.voiceCallController = new VoiceCallController(model, messageSender);
+        this.chatController.setLogoutAction(this::onLogout);
+        this.voiceCallController = null; // Optional upstream voice module is disabled in lab mode.
     }
     
     /*
@@ -95,42 +96,20 @@ public class Client implements LoginCallback {
         关闭客户端连接
     */
     public void disconnect() {
-        try {
-            // 执行聊天控制器的清理工作，保存聊天记录
-            if (chatController != null) {
-                chatController.cleanup();
-            }
-            
-            // 停止消息监听线程
-            if (messageListener != null) {
-                messageListener.stopListening();
-            }
-            
-            // 关闭Socket连接
-            if (socket != null && !socket.isClosed()) {
-                socket.close();
-            }
-            
-            System.out.println("已断开与服务器的连接");
-        } catch (IOException e) {
-            System.err.println("关闭连接失败: " + e.getMessage());
-        }
+        loginController.closeConnection();
+        if (messageListener != null) messageListener.stopListening();
+        io.IOStream.close(socket);
     }
-    
+
     /*
         客户端启动入口
     */
     public static void main(String[] args) {
-        // 创建并启动客户端
-        Client client = new Client();
-        
-        // 添加关闭钩子，确保程序退出时释放资源
-        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
-            client.disconnect();
-        }));
-        
-        // 启动客户端（显示登录界面）
-        client.start();
+        javax.swing.SwingUtilities.invokeLater(() -> {
+            Client client = new Client();
+            Runtime.getRuntime().addShutdownHook(new Thread(client::disconnect));
+            client.start();
+        });
     }
     
     /*
@@ -141,6 +120,7 @@ public class Client implements LoginCallback {
     public void onLoginSuccess() {
         // 确保 chatController 使用最新的 messageSender
         this.chatController = new ChatController(model, messageSender);
+        this.chatController.setLogoutAction(this::onLogout);
         
         // 更新 MessageListener 中的 ChatController 引用
         if (messageListener != null) {
@@ -170,10 +150,18 @@ public class Client implements LoginCallback {
         实现LoginCallback接口的onLogout方法
         当用户登出时，关闭联系人列表视图
     */
+    public void onConnectionLost() {
+        if (contactListView != null) contactListView.updateStatus("连接已断开，请重新登录");
+        onLogout();
+        if (loginController != null) loginController.onLoginFailure("连接中断，请重新登录");
+    }
+
     @Override
     public void onLogout() {
+        loginController.closeConnection();
         // 移除模型观察者
         if (contactListView != null) {
+            contactListView.closeAllChatWindows();
             model.removeObserver(contactListView);
         }
         
@@ -183,6 +171,8 @@ public class Client implements LoginCallback {
             contactListView = null;
         }
         
+        model.clear();
+        client.handler.FileMessageHandler.clearSession();
         // 显示登录界面
         loginController.showLoginView();
     }

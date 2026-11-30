@@ -40,6 +40,6 @@ public class VoiceCallMessageHandler implements ClientMessageHandler {
                 ", 参与者数=" + (voiceInfo.getParticipants() != null ? voiceInfo.getParticipants().size() : 0));
 
         // 调用语音通话控制器处理消息
-        voiceCallController.handleVoiceCallMessage(voiceInfo);
+        if (voiceCallController != null) voiceCallController.handleVoiceCallMessage(voiceInfo);
     }
 }

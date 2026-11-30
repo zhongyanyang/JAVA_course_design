@@ -4,7 +4,7 @@ import java.io.IOException;
 import java.net.Socket;
 import Server.ChatServer;
 import Server.controller.ServerController;
-import Server.view.ServerWindow;
+import Server.ServerEvents;
 import info.encap_info;
 
 /**
@@ -13,7 +13,7 @@ import info.encap_info;
 public class VoiceCallMessageHandler implements MessageHandler {
     private ServerController controller;
     private ChatServer server;
-    private ServerWindow serverWindow;
+    private ServerEvents serverWindow;
     private String currentUser;
 
     /**
@@ -23,7 +23,7 @@ public class VoiceCallMessageHandler implements MessageHandler {
      * @param serverWindow 服务器窗口
      * @param currentUser 当前用户
      */
-    public VoiceCallMessageHandler(ServerController controller, ChatServer server, ServerWindow serverWindow, String currentUser) {
+    public VoiceCallMessageHandler(ServerController controller, ChatServer server, ServerEvents serverWindow, String currentUser) {
         this.controller = controller;
         this.server = server;
         this.serverWindow = serverWindow;

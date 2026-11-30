@@ -39,7 +39,7 @@ public class LoginMessageHandler implements ClientMessageHandler {
                     "错误",                   // 窗口标题
                     JOptionPane.ERROR_MESSAGE // 消息类型（显示错误图标）
             );
-            System.exit(0);
+            loginController.onLogout();
             return;
         }
         System.out.println("收到登录消息: " + 

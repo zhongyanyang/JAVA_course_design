@@ -2,7 +2,7 @@ package Server.handler;
 
 import Server.ChatServer;
 import Server.controller.ServerController;
-import Server.view.ServerWindow;
+import Server.ServerEvents;
 import info.encap_info;
 
 import java.io.IOException;
@@ -11,7 +11,7 @@ import java.net.Socket;
 public class OrganizationMessageHandler implements MessageHandler {
     private ServerController controller;
     private ChatServer server;
-    private ServerWindow serverWindow;
+    private ServerEvents serverWindow;
     private String currentUser;
 
     /**
@@ -21,7 +21,7 @@ public class OrganizationMessageHandler implements MessageHandler {
      * @param serverWindow 服务器窗口
      * @param currentUser 当前用户
      */
-    public OrganizationMessageHandler(ServerController controller, ChatServer server, ServerWindow serverWindow,String currentUser) {
+    public OrganizationMessageHandler(ServerController controller, ChatServer server, ServerEvents serverWindow,String currentUser) {
         this.controller = controller;
         this.server = server;
         this.serverWindow = serverWindow;

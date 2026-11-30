@@ -27,6 +27,8 @@ import javax.swing.filechooser.FileNameExtensionFilter;
 */
 public class ChatController {
     private ClientModel model;
+    private Runnable logoutAction;
+    public void setLogoutAction(Runnable action) { logoutAction = action; }
     // 修改为Map，用于管理多个聊天窗口
     private Map<String, ChatView> chatViews = new HashMap<>();
     private MessageSender messageSender; // 替代原来的Socket
@@ -330,19 +332,12 @@ public class ChatController {
         处理客户端退出逻辑
     */
     public void logout() {
-        // 使用MessageSender发送登出请求
-        boolean success = messageSender.sendLogoutRequest();
-        
-        if (!success) {
-            for (ChatView chatView : chatViews.values()) {
-                chatView.showError("登出失败");
-            }
-        }
-        
-        // 清除模型数据
-        model.clear();
+        // Closing the socket also makes the server remove this user immediately.
+        if (logoutAction != null) logoutAction.run();
+        else { messageSender.setSocket(null); model.clear(); }
     }
     
+
     /*
         通知服务器客户端将要断开连接
     */
@@ -664,6 +659,7 @@ public class ChatController {
      * @return 语音通话控制器
      */
     public VoiceCallController getVoiceCallController() {
+        if (!Boolean.getBoolean("chat.voice.enabled")) return null;
         if (voiceCallController == null) {
             voiceCallController = new VoiceCallController(model, messageSender);
         }

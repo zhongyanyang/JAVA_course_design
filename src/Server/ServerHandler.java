@@ -1,114 +1,77 @@
 package Server;
-import Server.view.ServerWindow;
+import Server.controller.ServerController;
 import Server.handler.MessageHandler;
 import Server.handler.MessageHandlerFactory;
+import Server.ServerEvents;
 import info.*;
-import io.FileIO;
-
+import io.IOStream;
 import java.io.IOException;
 import java.net.Socket;
+import java.util.concurrent.*;
 
-import java.util.*;
-
-import io.IOStream;
-import Server.controller.ServerController;
+/** One reader per connection and an independent watchdog for silent peers. */
 public class ServerHandler extends Thread {
-
-    Socket socket;
-    ChatServer server;
-    ServerWindow ServerFrame;
-    ServerController controller;
-    boolean running = true;
-    String current_user;//标记当前线程服务的用户
-    private MessageHandlerFactory handlerFactory;
-
-    public ServerHandler(Socket socket, ChatServer server, ServerWindow serverframe) {
-        this.socket = socket;
-        this.server = server;
-        this.ServerFrame = serverframe;
-        controller = new ServerController(socket, server,serverframe,this);
-        this.handlerFactory = new MessageHandlerFactory(controller, server, serverframe, current_user);
+    private final Socket socket;
+    private final ChatServer server;
+    private final ServerEvents view;
+    private final ServerController controller;
+    private final MessageHandlerFactory handlers;
+    private volatile boolean running = true;
+    private volatile long lastSeen = System.nanoTime();
+    private String currentUser;
+    private static final long TIMEOUT_MS = Long.getLong("chat.timeout.ms", 15000L);
+    public ServerHandler(Socket socket, ChatServer server, ServerEvents view) {
+        this.socket = socket; this.server = server; this.view = view;
+        controller = new ServerController(socket, server, view, this);
+        handlers = new MessageHandlerFactory(controller, server, view, null);
     }
-    //实例化Controller
-
-    @Override
-    public void run() {
-        //默认重复拿
-        while(running) {
-            try {
-                Object obj = IOStream.readMessage(socket);
-                // 检查是否收到了null，这可能意味着连接已关闭
-                if (obj == null) {
-                    ServerFrame.appendLog("连接已关闭，停止处理消息");
-                    break;
-                }
-
-                encap_info INFO = (encap_info)obj;
-                encap_info RETURN = new encap_info();
-
-                // 获取对应的消息处理器
-                MessageHandler handler = handlerFactory.getHandler(INFO.get_type());
-                if (handler != null) {
-                    // 如果找到了处理器，则调用它处理消息
-                    boolean continueProcessing = handler.handle(INFO, socket, RETURN);
-
-                    // 如果是登录消息，可能需要更新当前用户
-                    if (INFO.get_type() == 3) {
-                        if (INFO.get_login_info().getLoginSuccessFlag()) {
-                            this.current_user = INFO.get_login_info().getUserName();
-                            handlerFactory.updateCurrentUser(current_user);
-                        }
-                        // 登录失败不中断循环，继续等待下一次登录请求
-                    }
-
-                    // 只有在登出消息时才中断循环
-                    if (!continueProcessing && INFO.get_type() == 2) {
-                        break;
-                    }
-                } else {
-                    ServerFrame.appendLog("收到未知类型的消息: " + INFO.get_type());
-                }
-
-                Thread.sleep(1000);
-            } catch (InterruptedException e) {
-                e.printStackTrace();
-            } catch (IOException e) {
-                // 处理IO异常，可能是客户端断开连接
-                ServerFrame.appendLog("IO异常，可能是客户端断开连接: " + e.getMessage());
-                // 如果当前用户已设置，执行清理操作
-                if (current_user != null && !current_user.isEmpty()) {
-                    try {
-                        // 创建一个登出消息并处理
-                        encap_info logoutInfo = new encap_info();
-                        logoutInfo.set_type(2);
-                        MessageHandler logoutHandler = handlerFactory.getHandler(2);
-                        if (logoutHandler != null) {
-                            logoutHandler.handle(logoutInfo, socket, new encap_info());
-                        }
-                    } catch (Exception ex) {
-                        ServerFrame.appendLog("处理客户端断开连接时出错: " + ex.getMessage());
-                    }
-                }
-                break;
-            }
-        }
-
-        // 确保资源被释放
+    @Override public void run() {
+        ScheduledExecutorService watchdog = Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread t = new Thread(r, "server-heartbeat-watchdog"); t.setDaemon(true); return t;
+        });
+        watchdog.scheduleAtFixedRate(() -> {
+            if (TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - lastSeen) > TIMEOUT_MS)
+                IOStream.close(socket);
+        }, 1, 1, TimeUnit.SECONDS);
         try {
-            if (!socket.isClosed()) {
-                socket.close();
+            socket.setTcpNoDelay(true);
+            while (running && !socket.isClosed()) {
+                Object obj = IOStream.readMessage(socket);
+                if (!(obj instanceof encap_info)) break;
+                lastSeen = System.nanoTime();
+                encap_info message = (encap_info) obj;
+                if (message.get_type() == 9) { IOStream.writeMessage(socket, message); continue; }
+                if (message.get_type() == Transfer_info.TYPE) {
+                    if (currentUser != null) server.transfers.handle(currentUser, socket, message.get_transfer_info());
+                    continue;
+                }
+                if (currentUser == null && message.get_type() != 3 && message.get_type() != 5) continue;
+                if (message.get_type() == 3 && currentUser != null) break;
+                MessageHandler handler = handlers.getHandler(message.get_type());
+                if (handler == null) continue;
+                boolean keepReading;
+                if (message.get_type() == 3 || message.get_type() == 5 || message.get_type() == 1) {
+                    synchronized (server) { keepReading = handler.handle(message, socket, new encap_info()); }
+                } else { keepReading = handler.handle(message, socket, new encap_info()); }
+                if (message.get_type() == 3 && message.get_login_info().getLoginSuccessFlag()) {
+                    currentUser = message.get_login_info().getUserName();
+                    handlers.updateCurrentUser(currentUser);
+                }
+                if (!keepReading && message.get_type() == 2) break;
             }
-            ServerFrame.appendLog("Socket已关闭，线程结束");
-        } catch (IOException e) {
-            ServerFrame.appendLog("关闭Socket时出错: " + e.getMessage());
+        } catch (Exception e) { view.appendLog("连接结束: " + e.getMessage()); }
+        finally {
+            watchdog.shutdownNow();
+            IOStream.close(socket);
+            server.transfers.disconnect(socket);
+            synchronized (server) {
+                if (currentUser != null) {
+                    try { controller.LogoutHandler(new encap_info(), new encap_info()); }
+                    catch (IOException e) { view.appendLog(e.getMessage()); }
+                }
+                server.online_sockets.remove(socket); server.SocketHandlerMap.remove(socket);
+            }
         }
     }
-
-    public void shutdown() throws IOException {
-        //先关闭线程
-        socket.close();
-        running = false;
-    }
-
+    public void shutdown() throws IOException { running = false; socket.close(); }
 }
-

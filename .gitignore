@@ -32,3 +32,5 @@ bin/
 *.dat
 *.txt
 *.log
+# Per-machine server/client state
+/runtime/

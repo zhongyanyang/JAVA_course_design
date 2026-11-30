@@ -54,7 +54,7 @@ public class FileIO {
         }
 
         String record = username + "|" + password + "\n";
-        Files.write(userFilePath, record.getBytes(),
+        Files.write(userFilePath, record.getBytes(java.nio.charset.StandardCharsets.UTF_8),
                 StandardOpenOption.CREATE,
                 StandardOpenOption.APPEND);
         return true;
@@ -63,7 +63,7 @@ public class FileIO {
     public boolean userExists(String username) throws IOException {
         if (!Files.exists(userFilePath)) return false;
 
-        return Files.lines(userFilePath)
+        return Files.readAllLines(userFilePath).stream()
                 .anyMatch(line -> {
                     String[] parts = line.split("\\|");
                     return parts.length > 0 && parts[0].equals(username);
@@ -73,7 +73,7 @@ public class FileIO {
     public boolean validateUser(String username, String password) throws IOException {
         if (!Files.exists(userFilePath)) return false;
 
-        return Files.lines(userFilePath)
+        return Files.readAllLines(userFilePath).stream()
                 .anyMatch(line -> {
                     String[] parts = line.split("\\|");
                     return parts.length >= 2
@@ -116,7 +116,7 @@ public class FileIO {
     public boolean groupExists(int groupId) throws IOException {
         if (!Files.exists(groupFilePath)) return false;
 
-        return Files.lines(groupFilePath)
+        return Files.readAllLines(groupFilePath).stream()
                 .anyMatch(line -> {
                     String[] parts = line.split("\\|");
                     return parts.length > 0 && parts[0].equals(String.valueOf(groupId));
@@ -130,7 +130,7 @@ public class FileIO {
             return groupIds;
         }
 
-        Files.lines(groupFilePath).forEach(line -> {
+        Files.readAllLines(groupFilePath).stream().forEach(line -> {
             String[] parts = line.split("\\|");
             if (parts.length >= 3) {  // 现在格式是 groupId|groupName|members
                 try {
@@ -151,7 +151,7 @@ public class FileIO {
     public ArrayList<String> getGroupMembers(int groupId) throws IOException {
         if (!Files.exists(groupFilePath)) return null;
 
-        return Files.lines(groupFilePath)
+        return Files.readAllLines(groupFilePath).stream()
                 .filter(line -> line.startsWith(groupId + "|"))
                 .findFirst()
                 .map(line -> {
@@ -172,7 +172,7 @@ public class FileIO {
     public String getGroupName(int groupId) throws IOException {
         if (!Files.exists(groupFilePath)) return "群聊 " + groupId;
 
-        return Files.lines(groupFilePath)
+        return Files.readAllLines(groupFilePath).stream()
                 .filter(line -> line.startsWith(groupId + "|"))
                 .findFirst()
                 .map(line -> {
@@ -193,7 +193,7 @@ public class FileIO {
     public Map<String, Object> getGroupInfo(int groupId) throws IOException {
         if (!Files.exists(groupFilePath)) return null;
 
-        return Files.lines(groupFilePath)
+        return Files.readAllLines(groupFilePath).stream()
                 .filter(line -> line.startsWith(groupId + "|"))
                 .findFirst()
                 .map(line -> {
@@ -329,7 +329,7 @@ public class FileIO {
             return users;
         }
         
-        Files.lines(userFilePath).forEach(line -> {
+        Files.readAllLines(userFilePath).stream().forEach(line -> {
             String[] parts = line.split("\\|");
             if (parts.length > 0 && !parts[0].trim().isEmpty()) {
                 users.add(parts[0]);
@@ -439,7 +439,7 @@ public class FileIO {
         Path orgFilePath = this.groupFilePath; // 假设此实例用于orgs.dat
         if (!Files.exists(orgFilePath)) return null;
 
-        return Files.lines(orgFilePath)
+        return Files.readAllLines(orgFilePath).stream()
                 .filter(line -> line.startsWith(orgId + "|"))
                 .findFirst()
                 .map(line -> {
@@ -471,7 +471,7 @@ public class FileIO {
         Path orgFilePath = this.groupFilePath; // 假设此实例用于orgs.dat
         if (!Files.exists(orgFilePath)) return null;
 
-        return Files.lines(orgFilePath)
+        return Files.readAllLines(orgFilePath).stream()
                 .filter(line -> line.startsWith(orgId + "|"))
                 .findFirst()
                 .map(line -> {
